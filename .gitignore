@@ -24,3 +24,6 @@ celerybeat-schedule
 
 # Logs
 *.log
+
+# Local SQLite databases
+*.sqlite3
