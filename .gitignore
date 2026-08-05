@@ -1,0 +1,26 @@
+# Virtual environment
+.venv/
+
+# PyCharm
+.idea/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+
+# Environment variables and secrets
+.env
+
+# macOS
+.DS_Store
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Celery local files
+celerybeat-schedule
+
+# Logs
+*.log
