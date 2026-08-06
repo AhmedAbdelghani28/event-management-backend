@@ -19,11 +19,11 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Celery local files
-celerybeat-schedule
-
 # Logs
 *.log
 
 # Local SQLite databases
 *.sqlite3
+
+# Celery Beat local schedule state
+celerybeat-schedule*
