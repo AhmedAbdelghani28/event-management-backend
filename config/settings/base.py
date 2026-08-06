@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+from urllib.parse import quote
 
 import environ
 
@@ -31,6 +32,16 @@ SECRET_KEY = env("DJANGO_SECRET_KEY")
 DEBUG = False
 
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=[])
+
+# Celery and RabbitMQ
+RABBITMQ_HOST = env("RABBITMQ_HOST")
+RABBITMQ_PORT = env.int("RABBITMQ_PORT", default=5672)
+
+CELERY_BROKER_URL = (
+    f'amqp://{quote(env("RABBITMQ_USER"), safe="")}:'
+    f'{quote(env("RABBITMQ_PASSWORD"), safe="")}'
+    f'@{RABBITMQ_HOST}:{RABBITMQ_PORT}//'
+)
 
 
 # Application definition
