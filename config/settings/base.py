@@ -42,7 +42,9 @@ CELERY_BROKER_URL = (
     f'{quote(env("RABBITMQ_PASSWORD"), safe="")}'
     f'@{RABBITMQ_HOST}:{RABBITMQ_PORT}//'
 )
-
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
 
 # Application definition
 
