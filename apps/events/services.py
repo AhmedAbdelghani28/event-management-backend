@@ -87,3 +87,42 @@ def update_event_details(
     )
 
     return event
+def update_event_schedule(
+    *,
+    event,
+    organizer,
+    starts_at,
+    ends_at,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can update event schedules."}
+        )
+
+    if event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only update your own events."}
+        )
+
+    if event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Published event schedules cannot be changed."}
+        )
+
+    if starts_at >= ends_at:
+        raise ValidationError(
+            {"ends_at": "Event end time must be after start time."}
+        )
+
+    event.starts_at = starts_at
+    event.ends_at = ends_at
+
+    event.save(
+        update_fields=[
+            "starts_at",
+            "ends_at",
+            "updated_at",
+        ]
+    )
+
+    return event

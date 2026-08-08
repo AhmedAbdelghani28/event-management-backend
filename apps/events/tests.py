@@ -8,7 +8,12 @@ from django.utils import timezone
 from .services import create_event, publish_event
 from .models import Event
 from .services import create_event
-
+from .services import (
+    create_event,
+    publish_event,
+    update_event_details,
+    update_event_schedule,
+)
 User = get_user_model()
 
 
@@ -324,3 +329,140 @@ class EventServiceTests(TestCase):
             updated_event.description,
             "New Published Description",
         )
+
+    def test_owner_can_update_draft_event_schedule(self):
+        organizer = User.objects.create_user(
+            username="scheduleeditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        new_starts_at = now + timedelta(days=2)
+        new_ends_at = now + timedelta(days=2, hours=3)
+
+        updated_event = update_event_schedule(
+            event=event,
+            organizer=organizer,
+            starts_at=new_starts_at,
+            ends_at=new_ends_at,
+        )
+
+        self.assertEqual(updated_event.starts_at, new_starts_at)
+        self.assertEqual(updated_event.ends_at, new_ends_at)
+
+    def test_published_event_schedule_cannot_be_changed(self):
+        organizer = User.objects.create_user(
+            username="publishedscheduleowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_event_schedule(
+                event=event,
+                organizer=organizer,
+                starts_at=now + timedelta(days=2),
+                ends_at=now + timedelta(days=2, hours=3),
+            )
+
+    def test_organizer_cannot_update_another_organizers_event_schedule(self):
+        owner = User.objects.create_user(
+            username="scheduleowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherscheduleeditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Owner Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            update_event_schedule(
+                event=event,
+                organizer=other_organizer,
+                starts_at=now + timedelta(days=2),
+                ends_at=now + timedelta(days=2, hours=3),
+            )
+
+    def test_customer_cannot_update_event_schedule(self):
+        owner = User.objects.create_user(
+            username="scheduleowner2",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="schedulecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            update_event_schedule(
+                event=event,
+                organizer=customer,
+                starts_at=now + timedelta(days=2),
+                ends_at=now + timedelta(days=2, hours=3),
+            )
+
+    def test_update_event_schedule_rejects_invalid_time_range(self):
+        organizer = User.objects.create_user(
+            username="invalidscheduleowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        new_starts_at = now + timedelta(days=3)
+
+        with self.assertRaises(ValidationError):
+            update_event_schedule(
+                event=event,
+                organizer=organizer,
+                starts_at=new_starts_at,
+                ends_at=new_starts_at,
+            )
