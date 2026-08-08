@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
-
+from .services import create_event, publish_event
 from .models import Event
 from .services import create_event
 
@@ -68,6 +68,56 @@ class EventServiceTests(TestCase):
         self.assertEqual(event.title, "Tech Conference")
         self.assertEqual(event.status, Event.Status.DRAFT)
 
+    def test_owner_can_publish_future_draft_event(self):
+        organizer = User.objects.create_user(
+            username="publisher",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Future Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        published_event = publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        self.assertEqual(
+            published_event.status,
+            Event.Status.PUBLISHED,
+        )
+
+    def test_organizer_cannot_publish_another_organizers_event(self):
+        owner = User.objects.create_user(
+            username="owner",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Owner Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            publish_event(
+                event=event,
+                organizer=other_organizer,
+            )
     def test_create_event_rejects_invalid_time_range(self):
         organizer = User.objects.create_user(
             username="organizer2",
@@ -82,4 +132,77 @@ class EventServiceTests(TestCase):
                 title="Invalid Time Event",
                 starts_at=now,
                 ends_at=now,
+            )
+
+    def test_published_event_cannot_be_published_again(self):
+        organizer = User.objects.create_user(
+            username="repeatpublisher",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="One Time Publish",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            publish_event(
+                event=event,
+                organizer=organizer,
+            )
+
+    def test_event_that_has_started_cannot_be_published(self):
+        organizer = User.objects.create_user(
+            username="latepublisher",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Already Started Event",
+            starts_at=now - timedelta(hours=2),
+            ends_at=now + timedelta(hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            publish_event(
+                event=event,
+                organizer=organizer,
+            )
+
+    def test_customer_cannot_publish_event(self):
+        owner = User.objects.create_user(
+            username="eventowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="publishcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Future Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            publish_event(
+                event=event,
+                organizer=customer,
             )

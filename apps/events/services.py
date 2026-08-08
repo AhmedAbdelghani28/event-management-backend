@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from .models import Event
 
@@ -15,6 +16,7 @@ def create_event(
         raise ValidationError(
             {"organizer": "Only organizers can create events."}
         )
+
     if starts_at >= ends_at:
         raise ValidationError(
             {"ends_at": "Event end time must be after start time."}
@@ -27,3 +29,30 @@ def create_event(
         starts_at=starts_at,
         ends_at=ends_at,
     )
+
+
+def publish_event(*, event, organizer):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can publish events."}
+        )
+
+    if event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only publish your own events."}
+        )
+
+    if event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Only draft events can be published."}
+        )
+
+    if event.starts_at <= timezone.now():
+        raise ValidationError(
+            {"starts_at": "Event start time must be in the future."}
+        )
+
+    event.status = Event.Status.PUBLISHED
+    event.save(update_fields=["status", "updated_at"])
+
+    return event
