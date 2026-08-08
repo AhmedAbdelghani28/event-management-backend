@@ -1,5 +1,5 @@
 from datetime import timedelta
-
+from .services import create_event, publish_event, update_event_details
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -8,7 +8,6 @@ from django.utils import timezone
 from .services import create_event, publish_event
 from .models import Event
 from .services import create_event
-
 
 User = get_user_model()
 
@@ -118,6 +117,7 @@ class EventServiceTests(TestCase):
                 event=event,
                 organizer=other_organizer,
             )
+
     def test_create_event_rejects_invalid_time_range(self):
         organizer = User.objects.create_user(
             username="organizer2",
@@ -206,3 +206,121 @@ class EventServiceTests(TestCase):
                 event=event,
                 organizer=customer,
             )
+
+    def test_owner_can_update_event_details(self):
+        organizer = User.objects.create_user(
+            username="eventeditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Old Title",
+            description="Old Description",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        updated_event = update_event_details(
+            event=event,
+            organizer=organizer,
+            title="New Title",
+            description="New Description",
+        )
+
+        self.assertEqual(updated_event.title, "New Title")
+        self.assertEqual(updated_event.description, "New Description")
+
+    def test_organizer_cannot_update_another_organizers_event(self):
+        owner = User.objects.create_user(
+            username="updateowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="othereditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Owner Event",
+            description="Original",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            update_event_details(
+                event=event,
+                organizer=other_organizer,
+                title="Changed",
+                description="Changed",
+            )
+
+    def test_customer_cannot_update_event(self):
+        owner = User.objects.create_user(
+            username="detailowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="detailcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Original Title",
+            description="Original Description",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            update_event_details(
+                event=event,
+                organizer=customer,
+                title="Changed",
+                description="Changed",
+            )
+
+    def test_owner_can_update_published_event_details(self):
+        organizer = User.objects.create_user(
+            username="publishededitor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Old Published Title",
+            description="Old Description",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        updated_event = update_event_details(
+            event=event,
+            organizer=organizer,
+            title="New Published Title",
+            description="New Published Description",
+        )
+
+        self.assertEqual(updated_event.title, "New Published Title")
+        self.assertEqual(
+            updated_event.description,
+            "New Published Description",
+        )

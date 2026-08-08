@@ -5,12 +5,12 @@ from .models import Event
 
 
 def create_event(
-    *,
-    organizer,
-    title,
-    starts_at,
-    ends_at,
-    description="",
+        *,
+        organizer,
+        title,
+        starts_at,
+        ends_at,
+        description="",
 ):
     if organizer.role != organizer.Role.ORGANIZER:
         raise ValidationError(
@@ -54,5 +54,36 @@ def publish_event(*, event, organizer):
 
     event.status = Event.Status.PUBLISHED
     event.save(update_fields=["status", "updated_at"])
+
+    return event
+
+
+def update_event_details(
+        *,
+        event,
+        organizer,
+        title,
+        description,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can update events."}
+        )
+
+    if event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only update your own events."}
+        )
+
+    event.title = title
+    event.description = description
+
+    event.save(
+        update_fields=[
+            "title",
+            "description",
+            "updated_at",
+        ]
+    )
 
     return event
