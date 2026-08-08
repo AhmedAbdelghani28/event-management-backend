@@ -132,3 +132,26 @@ class MeEndpointTests(APITestCase):
         self.assertEqual(response.data["username"], "customer")
         self.assertEqual(response.data["email"], "customer@example.com")
         self.assertEqual(response.data["role"], User.Role.CUSTOMER)
+class JwtLoginEndpointTests(APITestCase):
+    def test_valid_credentials_return_access_and_refresh_tokens(self):
+        User.objects.create_user(
+            username="customer",
+            password="TestPass123!",
+            role=User.Role.CUSTOMER,
+        )
+
+        response = self.client.post(
+            reverse("token_obtain_pair"),
+            {
+                "username": "customer",
+                "password": "TestPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertIn("access", response.data)
+        self.assertIn("refresh", response.data)
