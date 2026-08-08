@@ -176,3 +176,26 @@ class JwtLoginEndpointTests(APITestCase):
             response.status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+class JwtRefreshEndpointTests(APITestCase):
+    def test_valid_refresh_token_returns_new_access_token(self):
+        user = User.objects.create_user(
+            username="customer",
+            password="TestPass123!",
+            role=User.Role.CUSTOMER,
+        )
+
+        refresh_token = RefreshToken.for_user(user)
+
+        response = self.client.post(
+            reverse("token_refresh"),
+            {
+                "refresh": str(refresh_token),
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertIn("access", response.data)
