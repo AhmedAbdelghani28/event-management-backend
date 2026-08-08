@@ -15,6 +15,10 @@ def create_event(
         raise ValidationError(
             {"organizer": "Only organizers can create events."}
         )
+    if starts_at >= ends_at:
+        raise ValidationError(
+            {"ends_at": "Event end time must be after start time."}
+        )
 
     return Event.objects.create(
         organizer=organizer,

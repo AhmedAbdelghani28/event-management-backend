@@ -67,3 +67,19 @@ class EventServiceTests(TestCase):
         self.assertEqual(event.organizer, organizer)
         self.assertEqual(event.title, "Tech Conference")
         self.assertEqual(event.status, Event.Status.DRAFT)
+
+    def test_create_event_rejects_invalid_time_range(self):
+        organizer = User.objects.create_user(
+            username="organizer2",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        with self.assertRaises(ValidationError):
+            create_event(
+                organizer=organizer,
+                title="Invalid Time Event",
+                starts_at=now,
+                ends_at=now,
+            )
