@@ -50,13 +50,14 @@ CELERY_ACCEPT_CONTENT = ["json"]
 
 INSTALLED_APPS = [
     "rest_framework",
+    "apps.accounts.apps.AccountsConfig",
 
-    'django.contrib.admin',
-    'django.contrib.auth',
-    'django.contrib.contenttypes',
-    'django.contrib.sessions',
-    'django.contrib.messages',
-    'django.contrib.staticfiles',
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
 ]
 
 MIDDLEWARE = [
