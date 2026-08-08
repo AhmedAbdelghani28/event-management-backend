@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 from .services import create_event, publish_event
 from .models import Event
+from .models import Event, TicketType
 from .services import create_event
 from .services import (
     create_event,
@@ -466,3 +467,27 @@ class EventServiceTests(TestCase):
                 starts_at=new_starts_at,
                 ends_at=new_starts_at,
             )
+class TicketTypeModelTests(TestCase):
+    def test_ticket_type_price_cannot_be_negative(self):
+        organizer = User.objects.create_user(
+            username="ticketpriceowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Ticket Price Test",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TicketType.objects.create(
+                    event=event,
+                    name="Invalid Ticket",
+                    price_cents=-100,
+                    total_quantity=10,
+                )

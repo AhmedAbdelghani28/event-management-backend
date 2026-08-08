@@ -60,3 +60,11 @@ class TicketType(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(price_cents__gte=0),
+                name="ticket_type_price_non_negative",
+            ),
+        ]
