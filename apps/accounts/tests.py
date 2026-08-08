@@ -155,3 +155,24 @@ class JwtLoginEndpointTests(APITestCase):
         )
         self.assertIn("access", response.data)
         self.assertIn("refresh", response.data)
+
+    def test_invalid_credentials_are_rejected(self):
+        User.objects.create_user(
+            username="customer",
+            password="CorrectPass123!",
+            role=User.Role.CUSTOMER,
+        )
+
+        response = self.client.post(
+            reverse("token_obtain_pair"),
+            {
+                "username": "customer",
+                "password": "WrongPass123!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
