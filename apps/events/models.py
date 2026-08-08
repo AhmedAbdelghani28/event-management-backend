@@ -14,7 +14,6 @@ class Event(models.Model):
     )
 
     title = models.CharField(max_length=255)
-
     description = models.TextField(blank=True)
 
     status = models.CharField(
@@ -32,7 +31,32 @@ class Event(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(ends_at__gt=models.F("starts_at")),
+                condition=models.Q(
+                    ends_at__gt=models.F("starts_at")
+                ),
                 name="event_ends_after_starts",
             ),
         ]
+
+
+class TicketType(models.Model):
+    event = models.ForeignKey(
+        Event,
+        on_delete=models.CASCADE,
+        related_name="ticket_types",
+    )
+
+    name = models.CharField(max_length=255)
+
+    price_cents = models.IntegerField()
+
+    total_quantity = models.IntegerField()
+
+    held_quantity = models.IntegerField(default=0)
+
+    sold_quantity = models.IntegerField(default=0)
+
+    hold_duration_minutes = models.IntegerField(default=10)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
