@@ -79,4 +79,11 @@ class TicketType(models.Model):
                 condition=models.Q(sold_quantity__gte=0),
                 name="ticket_type_sold_quantity_non_negative",
             ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    total_quantity__gte=
+                    models.F("held_quantity") + models.F("sold_quantity")
+                ),
+                name="ticket_type_inventory_within_total",
+            ),
         ]

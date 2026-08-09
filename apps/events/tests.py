@@ -565,3 +565,29 @@ class TicketTypeModelTests(TestCase):
                     total_quantity=10,
                     sold_quantity=-1,
                 )
+
+    def test_ticket_type_inventory_cannot_exceed_total_quantity(self):
+        organizer = User.objects.create_user(
+            username="inventoryconstraintowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Inventory Constraint Test",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TicketType.objects.create(
+                    event=event,
+                    name="Invalid Inventory Ticket",
+                    price_cents=1000,
+                    total_quantity=10,
+                    held_quantity=6,
+                    sold_quantity=5,
+                )
