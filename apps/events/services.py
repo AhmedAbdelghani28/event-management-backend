@@ -172,3 +172,28 @@ def create_ticket_type(
         total_quantity=total_quantity,
         hold_duration_minutes=hold_duration_minutes,
     )
+def update_ticket_type_name(
+    *,
+    ticket_type,
+    organizer,
+    name,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can update ticket types."}
+        )
+
+    if ticket_type.event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only update ticket types for your own events."}
+        )
+
+    ticket_type.name = name
+    ticket_type.save(
+        update_fields=[
+            "name",
+            "updated_at",
+        ]
+    )
+
+    return ticket_type

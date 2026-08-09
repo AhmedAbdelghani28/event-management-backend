@@ -15,6 +15,7 @@ from .services import (
     update_event_details,
     update_event_schedule,
     create_ticket_type,
+    update_ticket_type_name,
 )
 
 User = get_user_model()
@@ -621,6 +622,7 @@ class TicketTypeModelTests(TestCase):
                     hold_duration_minutes=0,
                 )
 
+
 class TicketTypeServiceTests(TestCase):
     def test_owner_can_create_ticket_type_for_draft_event(self):
         organizer = User.objects.create_user(
@@ -813,3 +815,142 @@ class TicketTypeServiceTests(TestCase):
                 hold_duration_minutes=0,
             )
 
+    def test_owner_can_update_ticket_type_name(self):
+        organizer = User.objects.create_user(
+            username="ticketnameowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="Old Name",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        updated_ticket_type = update_ticket_type_name(
+            ticket_type=ticket_type,
+            organizer=organizer,
+            name="VIP",
+        )
+
+        self.assertEqual(updated_ticket_type.name, "VIP")
+
+    def test_organizer_cannot_update_another_organizers_ticket_type_name(self):
+        owner = User.objects.create_user(
+            username="ticketnameowner2",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherticketnameeditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_name(
+                ticket_type=ticket_type,
+                organizer=other_organizer,
+                name="VIP",
+            )
+
+    def test_customer_cannot_update_ticket_type_name(self):
+        owner = User.objects.create_user(
+            username="ticketnameowner3",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="ticketnamecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_name(
+                ticket_type=ticket_type,
+                organizer=customer,
+                name="VIP",
+            )
+
+    def test_owner_can_update_published_ticket_type_name(self):
+        organizer = User.objects.create_user(
+            username="publishedticketnameowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        updated_ticket_type = update_ticket_type_name(
+            ticket_type=ticket_type,
+            organizer=organizer,
+            name="General Entry",
+        )
+
+        self.assertEqual(
+            updated_ticket_type.name,
+            "General Entry",
+        )
