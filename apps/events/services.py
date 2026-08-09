@@ -260,3 +260,24 @@ def update_ticket_type_configuration(
     )
 
     return ticket_type
+def delete_ticket_type(
+    *,
+    ticket_type,
+    organizer,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can delete ticket types."}
+        )
+
+    if ticket_type.event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only delete ticket types for your own events."}
+        )
+
+    if ticket_type.event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Ticket types cannot be deleted after the event is published."}
+        )
+
+    ticket_type.delete()

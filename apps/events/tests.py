@@ -16,7 +16,8 @@ from .services import (
     update_event_schedule,
     create_ticket_type,
     update_ticket_type_name,
-    update_ticket_type_configuration
+    update_ticket_type_configuration,
+    delete_ticket_type
 )
 
 User = get_user_model()
@@ -1138,4 +1139,140 @@ class TicketTypeServiceTests(TestCase):
                 price_cents=2500,
                 total_quantity=4,
                 hold_duration_minutes=10,
+            )
+
+    def test_owner_can_delete_ticket_type_from_draft_event(self):
+        organizer = User.objects.create_user(
+            username="ticketdeleteowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        ticket_type_id = ticket_type.id
+
+        delete_ticket_type(
+            ticket_type=ticket_type,
+            organizer=organizer,
+        )
+
+        self.assertFalse(
+            TicketType.objects.filter(id=ticket_type_id).exists()
+        )
+
+    def test_ticket_type_cannot_be_deleted_after_event_is_published(self):
+        organizer = User.objects.create_user(
+            username="publishedticketdeleteowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_ticket_type(
+                ticket_type=ticket_type,
+                organizer=organizer,
+            )
+
+    def test_organizer_cannot_delete_another_organizers_ticket_type(self):
+        owner = User.objects.create_user(
+            username="ticketdeleteowner2",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherticketdeleter",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_ticket_type(
+                ticket_type=ticket_type,
+                organizer=other_organizer,
+            )
+
+    def test_customer_cannot_delete_ticket_type(self):
+        owner = User.objects.create_user(
+            username="ticketdeleteowner3",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="ticketdeletecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_ticket_type(
+                ticket_type=ticket_type,
+                organizer=customer,
             )
