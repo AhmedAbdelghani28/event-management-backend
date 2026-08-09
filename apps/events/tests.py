@@ -14,6 +14,7 @@ from .services import (
     publish_event,
     update_event_details,
     update_event_schedule,
+    create_ticket_type,
 )
 User = get_user_model()
 
@@ -591,3 +592,121 @@ class TicketTypeModelTests(TestCase):
                     held_quantity=6,
                     sold_quantity=5,
                 )
+class TicketTypeServiceTests(TestCase):
+    def test_owner_can_create_ticket_type_for_draft_event(self):
+        organizer = User.objects.create_user(
+            username="tickettypeowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        self.assertEqual(ticket_type.event, event)
+        self.assertEqual(ticket_type.name, "General Admission")
+        self.assertEqual(ticket_type.price_cents, 2500)
+        self.assertEqual(ticket_type.total_quantity, 100)
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 0)
+        self.assertEqual(ticket_type.hold_duration_minutes, 10)
+
+    def test_organizer_cannot_create_ticket_type_for_another_organizers_event(self):
+        owner = User.objects.create_user(
+            username="ticketowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherticketorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Owner Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            create_ticket_type(
+                event=event,
+                organizer=other_organizer,
+                name="General Admission",
+                price_cents=2500,
+                total_quantity=100,
+            )
+
+    def test_customer_cannot_create_ticket_type(self):
+        owner = User.objects.create_user(
+            username="ticketroleowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="ticketcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            create_ticket_type(
+                event=event,
+                organizer=customer,
+                name="General Admission",
+                price_cents=2500,
+                total_quantity=100,
+            )
+
+    def test_ticket_type_cannot_be_added_to_published_event(self):
+        organizer = User.objects.create_user(
+            username="publishedticketowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            create_ticket_type(
+                event=event,
+                organizer=organizer,
+                name="General Admission",
+                price_cents=2500,
+                total_quantity=100,
+            )

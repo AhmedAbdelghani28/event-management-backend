@@ -1,7 +1,7 @@
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from .models import Event
+from .models import Event, TicketType
 
 
 def create_event(
@@ -126,3 +126,34 @@ def update_event_schedule(
     )
 
     return event
+def create_ticket_type(
+    *,
+    event,
+    organizer,
+    name,
+    price_cents,
+    total_quantity,
+    hold_duration_minutes=10,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can create ticket types."}
+        )
+
+    if event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only add ticket types to your own events."}
+        )
+
+    if event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Ticket types can only be added to draft events."}
+        )
+
+    return TicketType.objects.create(
+        event=event,
+        name=name,
+        price_cents=price_cents,
+        total_quantity=total_quantity,
+        hold_duration_minutes=hold_duration_minutes,
+    )
