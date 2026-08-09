@@ -1,16 +1,17 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
-from apps.events.services import create_event, create_ticket_type
+
 from apps.events.models import Event, TicketType
+from apps.events.services import create_event, create_ticket_type
 
 from .models import Reservation
-from django.core.exceptions import ValidationError
-
 from .services import create_reservation
+
 
 User = get_user_model()
 
@@ -81,7 +82,6 @@ class ReservationServiceTests(TestCase):
                 customer=organizer,
                 ticket_type=ticket_type,
                 quantity=2,
-                expires_at=now + timedelta(minutes=10),
             )
 
     def test_create_reservation_rejects_non_positive_quantity(self):
@@ -116,7 +116,6 @@ class ReservationServiceTests(TestCase):
                 customer=customer,
                 ticket_type=ticket_type,
                 quantity=0,
-                expires_at=now + timedelta(minutes=10),
             )
 
     def test_create_reservation_rejects_draft_event(self):
@@ -152,7 +151,6 @@ class ReservationServiceTests(TestCase):
                 customer=customer,
                 ticket_type=ticket_type,
                 quantity=2,
-                expires_at=now + timedelta(minutes=10),
             )
 
     def test_create_reservation_rejects_started_event(self):
@@ -188,5 +186,53 @@ class ReservationServiceTests(TestCase):
                 customer=customer,
                 ticket_type=ticket_type,
                 quantity=2,
-                expires_at=now + timedelta(minutes=10),
             )
+
+    def test_create_reservation_sets_expiration_from_hold_duration(self):
+        organizer = User.objects.create_user(
+            username="expirationorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expirationcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expiration Test Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            hold_duration_minutes=15,
+        )
+
+        before_creation = timezone.now()
+
+        reservation = create_reservation(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+        )
+
+        after_creation = timezone.now()
+
+        self.assertGreaterEqual(
+            reservation.expires_at,
+            before_creation + timedelta(minutes=15),
+        )
+
+        self.assertLessEqual(
+            reservation.expires_at,
+            after_creation + timedelta(minutes=15),
+        )

@@ -2,13 +2,14 @@ from django.core.exceptions import ValidationError
 from apps.events.models import Event
 from .models import Reservation
 from django.utils import timezone
+from datetime import timedelta
+
 
 def create_reservation(
-    *,
-    customer,
-    ticket_type,
-    quantity,
-    expires_at,
+        *,
+        customer,
+        ticket_type,
+        quantity,
 ):
     if customer.role != customer.Role.CUSTOMER:
         raise ValidationError(
@@ -31,5 +32,6 @@ def create_reservation(
         customer=customer,
         ticket_type=ticket_type,
         quantity=quantity,
-        expires_at=expires_at,
+        expires_at=timezone.now()
+                   + timedelta(minutes=ticket_type.hold_duration_minutes),
     )
