@@ -51,12 +51,14 @@ INSTALLED_APPS = [
     "rest_framework",
     "apps.accounts.apps.AccountsConfig",
     "apps.events.apps.EventsConfig",
+    "apps.reservations.apps.ReservationsConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+
 ]
 AUTH_USER_MODEL = "accounts.User"
 
