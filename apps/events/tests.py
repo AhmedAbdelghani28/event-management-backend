@@ -17,7 +17,8 @@ from .services import (
     create_ticket_type,
     update_ticket_type_name,
     update_ticket_type_configuration,
-    delete_ticket_type
+    delete_ticket_type,
+    delete_event
 )
 
 User = get_user_model()
@@ -471,6 +472,110 @@ class EventServiceTests(TestCase):
                 organizer=organizer,
                 starts_at=new_starts_at,
                 ends_at=new_starts_at,
+            )
+
+    def test_owner_can_delete_draft_event(self):
+        organizer = User.objects.create_user(
+            username="eventdeleteowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        event_id = event.id
+
+        delete_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        self.assertFalse(
+            Event.objects.filter(id=event_id).exists()
+        )
+
+    def test_published_event_cannot_be_deleted(self):
+        organizer = User.objects.create_user(
+            username="publishedeventdeleteowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_event(
+                event=event,
+                organizer=organizer,
+            )
+
+    def test_organizer_cannot_delete_another_organizers_event(self):
+        owner = User.objects.create_user(
+            username="eventdeleteowner2",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="othereventdeleter",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_event(
+                event=event,
+                organizer=other_organizer,
+            )
+
+    def test_customer_cannot_delete_event(self):
+        owner = User.objects.create_user(
+            username="eventdeleteowner3",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="eventdeletecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            delete_event(
+                event=event,
+                organizer=customer,
             )
 
 

@@ -281,3 +281,24 @@ def delete_ticket_type(
         )
 
     ticket_type.delete()
+def delete_event(
+    *,
+    event,
+    organizer,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can delete events."}
+        )
+
+    if event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only delete your own events."}
+        )
+
+    if event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Published events cannot be deleted."}
+        )
+
+    event.delete()
