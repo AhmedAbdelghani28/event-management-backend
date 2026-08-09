@@ -61,6 +61,14 @@ class TicketType(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @property
+    def available_quantity(self):
+        return (
+                self.total_quantity
+                - self.held_quantity
+                - self.sold_quantity
+        )
+
     class Meta:
         constraints = [
             models.CheckConstraint(

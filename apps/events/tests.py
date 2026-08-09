@@ -729,6 +729,32 @@ class TicketTypeModelTests(TestCase):
                     hold_duration_minutes=0,
                 )
 
+    def test_available_quantity(self):
+        organizer = User.objects.create_user(
+            username="availablequantityowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Available Quantity Test",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=20,
+            sold_quantity=30,
+        )
+
+        self.assertEqual(ticket_type.available_quantity, 50)
+
 
 class TicketTypeServiceTests(TestCase):
     def test_owner_can_create_ticket_type_for_draft_event(self):
