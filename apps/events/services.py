@@ -157,6 +157,13 @@ def create_ticket_type(
         raise ValidationError(
             {"total_quantity": "Total ticket quantity must be greater than zero."}
         )
+    if hold_duration_minutes <= 0:
+        raise ValidationError(
+            {
+                "hold_duration_minutes":
+                    "Hold duration must be greater than zero."
+            }
+        )
 
     return TicketType.objects.create(
         event=event,

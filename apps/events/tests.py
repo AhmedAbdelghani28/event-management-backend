@@ -758,3 +758,28 @@ class TicketTypeServiceTests(TestCase):
                 price_cents=1000,
                 total_quantity=0,
             )
+
+    def test_create_ticket_type_rejects_non_positive_hold_duration(self):
+        organizer = User.objects.create_user(
+            username="invalidholdowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            create_ticket_type(
+                event=event,
+                organizer=organizer,
+                name="General Admission",
+                price_cents=1000,
+                total_quantity=10,
+                hold_duration_minutes=0,
+            )
