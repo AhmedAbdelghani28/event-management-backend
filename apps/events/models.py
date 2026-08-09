@@ -75,4 +75,8 @@ class TicketType(models.Model):
                 condition=models.Q(held_quantity__gte=0),
                 name="ticket_type_held_quantity_non_negative",
             ),
+            models.CheckConstraint(
+                condition=models.Q(sold_quantity__gte=0),
+                name="ticket_type_sold_quantity_non_negative",
+            ),
         ]

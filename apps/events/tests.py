@@ -540,3 +540,28 @@ class TicketTypeModelTests(TestCase):
                     total_quantity=10,
                     held_quantity=-1,
                 )
+
+    def test_ticket_type_sold_quantity_cannot_be_negative(self):
+        organizer = User.objects.create_user(
+            username="soldquantityowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Sold Quantity Test",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TicketType.objects.create(
+                    event=event,
+                    name="Invalid Ticket",
+                    price_cents=1000,
+                    total_quantity=10,
+                    sold_quantity=-1,
+                )
