@@ -16,6 +16,7 @@ from .services import (
     update_event_schedule,
     create_ticket_type,
 )
+
 User = get_user_model()
 
 
@@ -468,6 +469,8 @@ class EventServiceTests(TestCase):
                 starts_at=new_starts_at,
                 ends_at=new_starts_at,
             )
+
+
 class TicketTypeModelTests(TestCase):
     def test_ticket_type_price_cannot_be_negative(self):
         organizer = User.objects.create_user(
@@ -592,6 +595,32 @@ class TicketTypeModelTests(TestCase):
                     held_quantity=6,
                     sold_quantity=5,
                 )
+
+    def test_ticket_type_hold_duration_must_be_positive(self):
+        organizer = User.objects.create_user(
+            username="holddurationowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Hold Duration Test",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TicketType.objects.create(
+                    event=event,
+                    name="Invalid Hold Ticket",
+                    price_cents=1000,
+                    total_quantity=10,
+                    hold_duration_minutes=0,
+                )
+
 class TicketTypeServiceTests(TestCase):
     def test_owner_can_create_ticket_type_for_draft_event(self):
         organizer = User.objects.create_user(
@@ -783,3 +812,4 @@ class TicketTypeServiceTests(TestCase):
                 total_quantity=10,
                 hold_duration_minutes=0,
             )
+

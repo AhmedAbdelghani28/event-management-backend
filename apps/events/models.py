@@ -86,4 +86,8 @@ class TicketType(models.Model):
                 ),
                 name="ticket_type_inventory_within_total",
             ),
+            models.CheckConstraint(
+                condition=models.Q(hold_duration_minutes__gt=0),
+                name="ticket_type_hold_duration_positive",
+            ),
         ]
