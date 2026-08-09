@@ -16,6 +16,7 @@ from .services import (
     update_event_schedule,
     create_ticket_type,
     update_ticket_type_name,
+    update_ticket_type_configuration
 )
 
 User = get_user_model()
@@ -954,3 +955,187 @@ class TicketTypeServiceTests(TestCase):
             updated_ticket_type.name,
             "General Entry",
         )
+
+    def test_owner_can_update_draft_ticket_type_configuration(self):
+        organizer = User.objects.create_user(
+            username="ticketconfigowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            hold_duration_minutes=10,
+        )
+
+        updated_ticket_type = update_ticket_type_configuration(
+            ticket_type=ticket_type,
+            organizer=organizer,
+            price_cents=3000,
+            total_quantity=120,
+            hold_duration_minutes=15,
+        )
+
+        self.assertEqual(updated_ticket_type.price_cents, 3000)
+        self.assertEqual(updated_ticket_type.total_quantity, 120)
+        self.assertEqual(updated_ticket_type.hold_duration_minutes, 15)
+
+    def test_published_ticket_type_configuration_cannot_be_changed(self):
+        organizer = User.objects.create_user(
+            username="publishedconfigowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Published Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=organizer,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            hold_duration_minutes=10,
+        )
+
+        publish_event(
+            event=event,
+            organizer=organizer,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_configuration(
+                ticket_type=ticket_type,
+                organizer=organizer,
+                price_cents=3000,
+                total_quantity=120,
+                hold_duration_minutes=15,
+            )
+
+    def test_organizer_cannot_update_another_organizers_ticket_type_configuration(self):
+        owner = User.objects.create_user(
+            username="ticketconfigowner2",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="otherconfigeditor",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            hold_duration_minutes=10,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_configuration(
+                ticket_type=ticket_type,
+                organizer=other_organizer,
+                price_cents=3000,
+                total_quantity=120,
+                hold_duration_minutes=15,
+            )
+
+    def test_customer_cannot_update_ticket_type_configuration(self):
+        owner = User.objects.create_user(
+            username="ticketconfigowner3",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="ticketconfigcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=owner,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = create_ticket_type(
+            event=event,
+            organizer=owner,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            hold_duration_minutes=10,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_configuration(
+                ticket_type=ticket_type,
+                organizer=customer,
+                price_cents=3000,
+                total_quantity=120,
+                hold_duration_minutes=15,
+            )
+
+    def test_ticket_type_total_quantity_cannot_be_reduced_below_held_and_sold(self):
+        organizer = User.objects.create_user(
+            username="inventoryupdateowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=3,
+            sold_quantity=2,
+            hold_duration_minutes=10,
+        )
+
+        with self.assertRaises(ValidationError):
+            update_ticket_type_configuration(
+                ticket_type=ticket_type,
+                organizer=organizer,
+                price_cents=2500,
+                total_quantity=4,
+                hold_duration_minutes=10,
+            )

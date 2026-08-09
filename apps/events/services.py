@@ -197,3 +197,66 @@ def update_ticket_type_name(
     )
 
     return ticket_type
+def update_ticket_type_configuration(
+    *,
+    ticket_type,
+    organizer,
+    price_cents,
+    total_quantity,
+    hold_duration_minutes,
+):
+    if organizer.role != organizer.Role.ORGANIZER:
+        raise ValidationError(
+            {"organizer": "Only organizers can update ticket types."}
+        )
+
+    if ticket_type.event.organizer_id != organizer.id:
+        raise ValidationError(
+            {"organizer": "You can only update ticket types for your own events."}
+        )
+
+    if ticket_type.event.status != Event.Status.DRAFT:
+        raise ValidationError(
+            {"status": "Published ticket type configuration cannot be changed."}
+        )
+
+    if price_cents < 0:
+        raise ValidationError(
+            {"price_cents": "Ticket price cannot be negative."}
+        )
+
+    if total_quantity <= 0:
+        raise ValidationError(
+            {"total_quantity": "Total ticket quantity must be greater than zero."}
+        )
+
+    if hold_duration_minutes <= 0:
+        raise ValidationError(
+            {
+                "hold_duration_minutes":
+                    "Hold duration must be greater than zero."
+            }
+        )
+
+    if ticket_type.held_quantity + ticket_type.sold_quantity > total_quantity:
+        raise ValidationError(
+            {
+                "total_quantity":
+                    "Total quantity cannot be less than held and sold tickets."
+            }
+        )
+
+    ticket_type.price_cents = price_cents
+    ticket_type.total_quantity = total_quantity
+    ticket_type.hold_duration_minutes = hold_duration_minutes
+
+    ticket_type.save(
+        update_fields=[
+            "price_cents",
+            "total_quantity",
+            "hold_duration_minutes",
+            "updated_at",
+        ]
+    )
+
+    return ticket_type
