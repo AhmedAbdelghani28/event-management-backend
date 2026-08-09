@@ -153,6 +153,10 @@ def create_ticket_type(
         raise ValidationError(
             {"price_cents": "Ticket price cannot be negative."}
         )
+    if total_quantity <= 0:
+        raise ValidationError(
+            {"total_quantity": "Total ticket quantity must be greater than zero."}
+        )
 
     return TicketType.objects.create(
         event=event,
