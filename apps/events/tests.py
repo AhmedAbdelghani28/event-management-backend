@@ -710,3 +710,27 @@ class TicketTypeServiceTests(TestCase):
                 price_cents=2500,
                 total_quantity=100,
             )
+
+    def test_create_ticket_type_rejects_negative_price(self):
+        organizer = User.objects.create_user(
+            username="negativepriceowner",
+            role=User.Role.ORGANIZER,
+        )
+
+        now = timezone.now()
+
+        event = create_event(
+            organizer=organizer,
+            title="Draft Event",
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        with self.assertRaises(ValidationError):
+            create_ticket_type(
+                event=event,
+                organizer=organizer,
+                name="Invalid Ticket",
+                price_cents=-100,
+                total_quantity=10,
+            )

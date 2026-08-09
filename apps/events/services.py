@@ -149,6 +149,10 @@ def create_ticket_type(
         raise ValidationError(
             {"status": "Ticket types can only be added to draft events."}
         )
+    if price_cents < 0:
+        raise ValidationError(
+            {"price_cents": "Ticket price cannot be negative."}
+        )
 
     return TicketType.objects.create(
         event=event,
