@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
-
+from .tasks import expire_due_reservations
 from apps.events.models import Event, TicketType
 from apps.events.services import create_event, create_ticket_type
 
@@ -735,3 +735,54 @@ class ReservationExpirationServiceTests(TestCase):
         )
 
         self.assertEqual(ticket_type.held_quantity, 3)
+class ReservationExpirationTaskTests(TestCase):
+    def test_expire_due_reservations(self):
+        organizer = User.objects.create_user(
+            username="expirationtaskorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expirationtaskcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expiration Task Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        expired_count = expire_due_reservations.run()
+
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(expired_count, 1)
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
