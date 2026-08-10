@@ -130,3 +130,85 @@ def create_reservation(
         )
 
     return reservation
+def cancel_reservation(
+    *,
+    reservation,
+    customer,
+):
+    if customer.role != customer.Role.CUSTOMER:
+        raise ValidationError(
+            {"customer": "Only customers can cancel reservations."}
+        )
+
+    reservation_expired = False
+    cancelled_reservation = None
+
+    with transaction.atomic():
+        locked_ticket_type = (
+            TicketType.objects
+            .select_for_update()
+            .get(pk=reservation.ticket_type_id)
+        )
+
+        locked_reservation = (
+            Reservation.objects
+            .select_for_update()
+            .get(pk=reservation.pk)
+        )
+
+        if locked_reservation.customer_id != customer.id:
+            raise ValidationError(
+                {
+                    "reservation":
+                    "You cannot cancel another customer's reservation."
+                }
+            )
+
+        if locked_reservation.status != Reservation.Status.ACTIVE:
+            raise ValidationError(
+                {
+                    "reservation":
+                    "Only active reservations can be cancelled."
+                }
+            )
+
+        now = timezone.now()
+
+        _expire_reservations_for_ticket_type_locked(
+            ticket_type=locked_ticket_type,
+            now=now,
+        )
+
+        if locked_reservation.expires_at <= now:
+            reservation_expired = True
+
+        else:
+            locked_reservation.status = Reservation.Status.CANCELLED
+
+            locked_reservation.save(
+                update_fields=[
+                    "status",
+                    "updated_at",
+                ]
+            )
+
+            locked_ticket_type.held_quantity -= locked_reservation.quantity
+
+            locked_ticket_type.save(
+                update_fields=[
+                    "held_quantity",
+                    "updated_at",
+                ]
+            )
+
+            cancelled_reservation = locked_reservation
+
+    if reservation_expired:
+        raise ValidationError(
+            {
+                "reservation":
+                "Expired reservations cannot be cancelled."
+            }
+        )
+
+    return cancelled_reservation

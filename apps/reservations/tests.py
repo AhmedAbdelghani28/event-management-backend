@@ -1,5 +1,5 @@
 from datetime import timedelta
-
+from .services import create_reservation, cancel_reservation
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -427,3 +427,240 @@ class ReservationServiceTests(TestCase):
         )
 
         self.assertEqual(ticket_type.held_quantity, 6)
+class ReservationCancellationServiceTests(TestCase):
+    def test_customer_cannot_cancel_another_customers_reservation(self):
+        organizer = User.objects.create_user(
+            username="cancelownerorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        owner = User.objects.create_user(
+            username="cancelowner",
+            role=User.Role.CUSTOMER,
+        )
+
+        other_customer = User.objects.create_user(
+            username="cancelothercustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Cancellation Ownership Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=owner,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            cancel_reservation(
+                reservation=reservation,
+                customer=other_customer,
+            )
+
+    def test_organizer_cannot_cancel_reservation(self):
+        organizer = User.objects.create_user(
+            username="cancelroleorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="cancelrolecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Cancellation Role Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            cancel_reservation(
+                reservation=reservation,
+                customer=organizer,
+            )
+
+    def test_cancelled_reservation_cannot_be_cancelled_again(self):
+        organizer = User.objects.create_user(
+            username="alreadycancelledorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="alreadycancelledcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Already Cancelled Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CANCELLED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            cancel_reservation(
+                reservation=reservation,
+                customer=customer,
+            )
+
+    def test_active_reservation_can_be_cancelled_and_releases_inventory(self):
+        organizer = User.objects.create_user(
+            username="successfulcancelorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="successfulcancelcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Successful Cancellation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        cancelled_reservation = cancel_reservation(
+            reservation=reservation,
+            customer=customer,
+        )
+
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            cancelled_reservation.status,
+            Reservation.Status.CANCELLED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
+
+    def test_expired_reservation_cannot_be_cancelled(self):
+        organizer = User.objects.create_user(
+            username="expiredcancelorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expiredcancelcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expired Cancellation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        with self.assertRaises(ValidationError):
+            cancel_reservation(
+                reservation=reservation,
+                customer=customer,
+            )
+
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
