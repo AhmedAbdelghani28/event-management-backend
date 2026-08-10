@@ -236,3 +236,82 @@ class ReservationServiceTests(TestCase):
             reservation.expires_at,
             after_creation + timedelta(minutes=15),
         )
+
+    def test_create_reservation_increases_held_quantity(self):
+        organizer = User.objects.create_user(
+            username="heldquantityorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="heldquantitycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Held Quantity Test Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        create_reservation(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+        )
+
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(ticket_type.held_quantity, 3)
+        self.assertEqual(ticket_type.available_quantity, 97)
+
+    def test_create_reservation_rejects_insufficient_inventory(self):
+        organizer = User.objects.create_user(
+            username="inventoryorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="inventorycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Inventory Test Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=5,
+        )
+
+        with self.assertRaises(ValidationError):
+            create_reservation(
+                customer=customer,
+                ticket_type=ticket_type,
+                quantity=6,
+            )
+
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(Reservation.objects.count(), 0)
