@@ -43,3 +43,14 @@ class Reservation(models.Model):
                 name="reservation_quantity_positive",
             ),
         ]
+
+        indexes = [
+            models.Index(
+                fields=["status", "expires_at"],
+                name="reservation_status_exp_idx",
+            ),
+            models.Index(
+                fields=["ticket_type", "status", "expires_at"],
+                name="reservation_tt_status_exp_idx",
+            ),
+        ]
