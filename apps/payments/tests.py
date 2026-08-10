@@ -173,3 +173,170 @@ class PaymentAttemptModelTests(TestCase):
             pending_attempt.status,
             PaymentAttempt.Status.PENDING,
         )
+
+    def test_payment_idempotency_key_must_be_unique(self):
+        organizer = User.objects.create_user(
+            username="idempotencyorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="idempotencycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Idempotency Key Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="same-idempotency-key",
+            merchant_reference="idempotency-reference-1",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                PaymentAttempt.objects.create(
+                    reservation=reservation,
+                    idempotency_key="same-idempotency-key",
+                    merchant_reference="idempotency-reference-2",
+                    amount_cents=2500,
+                    status=PaymentAttempt.Status.FAILED,
+                )
+
+    def test_payment_merchant_reference_must_be_unique(self):
+        organizer = User.objects.create_user(
+            username="merchantreferenceorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="merchantreferencecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Merchant Reference Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="merchant-reference-key-1",
+            merchant_reference="same-merchant-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                PaymentAttempt.objects.create(
+                    reservation=reservation,
+                    idempotency_key="merchant-reference-key-2",
+                    merchant_reference="same-merchant-reference",
+                    amount_cents=2500,
+                    status=PaymentAttempt.Status.FAILED,
+                )
+
+    def test_paymob_transaction_id_must_be_unique_when_present(self):
+        organizer = User.objects.create_user(
+            username="paymobtransactionorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="paymobtransactioncustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Paymob Transaction ID Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="paymob-transaction-key-1",
+            merchant_reference="paymob-transaction-reference-1",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+            paymob_transaction_id="paymob-txn-123",
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                PaymentAttempt.objects.create(
+                    reservation=reservation,
+                    idempotency_key="paymob-transaction-key-2",
+                    merchant_reference="paymob-transaction-reference-2",
+                    amount_cents=2500,
+                    status=PaymentAttempt.Status.FAILED,
+                    paymob_transaction_id="paymob-txn-123",
+                )
