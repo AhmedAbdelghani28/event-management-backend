@@ -1,10 +1,10 @@
 from datetime import timedelta
-
+from .services import _validate_payment_customer
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
-
+from django.core.exceptions import ValidationError
 from apps.events.models import Event, TicketType
 from apps.reservations.models import Reservation
 
@@ -340,3 +340,94 @@ class PaymentAttemptModelTests(TestCase):
                     status=PaymentAttempt.Status.FAILED,
                     paymob_transaction_id="paymob-txn-123",
                 )
+class PaymentServiceTests(TestCase):
+    def test_organizer_cannot_start_payment(self):
+        organizer = User.objects.create_user(
+            username="paymentserviceorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="paymentservicecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Payment Service Role Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_customer(
+                reservation=reservation,
+                customer=organizer,
+            )
+
+    def test_customer_cannot_start_payment_for_another_customers_reservation(self):
+        organizer = User.objects.create_user(
+            username="paymentownershiporganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        owner = User.objects.create_user(
+            username="paymentowner",
+            role=User.Role.CUSTOMER,
+        )
+
+        other_customer = User.objects.create_user(
+            username="paymentothercustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Payment Ownership Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=owner,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_customer(
+                reservation=reservation,
+                customer=other_customer,
+            )
