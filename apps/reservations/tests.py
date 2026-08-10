@@ -12,7 +12,11 @@ from apps.events.services import create_event, create_ticket_type
 from .models import Reservation
 from .services import create_reservation
 
-
+from .services import (
+    cancel_reservation,
+    create_reservation,
+    expire_reservations_for_ticket_type,
+)
 User = get_user_model()
 
 
@@ -664,3 +668,70 @@ class ReservationCancellationServiceTests(TestCase):
         )
 
         self.assertEqual(ticket_type.held_quantity, 0)
+class ReservationExpirationServiceTests(TestCase):
+    def test_expire_reservations_for_ticket_type(self):
+        organizer = User.objects.create_user(
+            username="expirationserviceorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expirationservicecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expiration Service Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=5,
+        )
+
+        expired_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        active_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        expired_count = expire_reservations_for_ticket_type(
+            ticket_type_id=ticket_type.id,
+        )
+
+        expired_reservation.refresh_from_db()
+        active_reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(expired_count, 1)
+
+        self.assertEqual(
+            expired_reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(
+            active_reservation.status,
+            Reservation.Status.ACTIVE,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 3)

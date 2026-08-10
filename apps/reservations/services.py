@@ -25,7 +25,7 @@ def _expire_reservations_for_ticket_type_locked(
     )
 
     if not expired_reservations:
-        return
+        return 0
 
     released_quantity = sum(
         expired_reservation.quantity
@@ -50,6 +50,7 @@ def _expire_reservations_for_ticket_type_locked(
             "updated_at",
         ]
     )
+    return len(expired_reservations)
 
 
 def create_reservation(
@@ -212,3 +213,20 @@ def cancel_reservation(
         )
 
     return cancelled_reservation
+def expire_reservations_for_ticket_type(
+    *,
+    ticket_type_id,
+):
+    with transaction.atomic():
+        locked_ticket_type = (
+            TicketType.objects
+            .select_for_update()
+            .get(pk=ticket_type_id)
+        )
+
+        now = timezone.now()
+
+        return _expire_reservations_for_ticket_type_locked(
+            ticket_type=locked_ticket_type,
+            now=now,
+        )
