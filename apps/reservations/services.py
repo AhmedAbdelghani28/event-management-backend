@@ -25,6 +25,9 @@ def create_reservation(
             {"quantity": "Reservation quantity must be greater than zero."}
         )
 
+    insufficient_inventory = False
+    reservation = None
+
     with transaction.atomic():
         locked_ticket_type = (
             TicketType.objects
@@ -50,25 +53,67 @@ def create_reservation(
                     "Reservations cannot be created after the event has started."
                 }
             )
-        if quantity > locked_ticket_type.available_quantity:
-            raise ValidationError(
-                {"quantity": "Not enough tickets are available."}
+
+        expired_reservations = list(
+            Reservation.objects
+            .select_for_update()
+            .filter(
+                ticket_type=locked_ticket_type,
+                status=Reservation.Status.ACTIVE,
+                expires_at__lte=now,
+            )
+        )
+
+        if expired_reservations:
+            released_quantity = sum(
+                expired_reservation.quantity
+                for expired_reservation in expired_reservations
             )
 
-        locked_ticket_type.held_quantity += quantity
+            Reservation.objects.filter(
+                pk__in=[
+                    expired_reservation.pk
+                    for expired_reservation in expired_reservations
+                ]
+            ).update(
+                status=Reservation.Status.EXPIRED,
+                updated_at=now,
+            )
 
-        locked_ticket_type.save(
-            update_fields=[
-                "held_quantity",
-                "updated_at",
-            ]
+            locked_ticket_type.held_quantity -= released_quantity
+
+            locked_ticket_type.save(
+                update_fields=[
+                    "held_quantity",
+                    "updated_at",
+                ]
+            )
+
+        if quantity > locked_ticket_type.available_quantity:
+            insufficient_inventory = True
+
+        else:
+            locked_ticket_type.held_quantity += quantity
+
+            locked_ticket_type.save(
+                update_fields=[
+                    "held_quantity",
+                    "updated_at",
+                ]
+            )
+
+            reservation = Reservation.objects.create(
+                customer=customer,
+                ticket_type=locked_ticket_type,
+                quantity=quantity,
+                expires_at=now + timedelta(
+                    minutes=locked_ticket_type.hold_duration_minutes
+                ),
+            )
+
+    if insufficient_inventory:
+        raise ValidationError(
+            {"quantity": "Not enough tickets are available."}
         )
 
-        return Reservation.objects.create(
-            customer=customer,
-            ticket_type=locked_ticket_type,
-            quantity=quantity,
-            expires_at=now + timedelta(
-                minutes=locked_ticket_type.hold_duration_minutes
-            ),
-        )
+    return reservation

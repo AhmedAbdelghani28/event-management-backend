@@ -315,3 +315,115 @@ class ReservationServiceTests(TestCase):
 
         self.assertEqual(ticket_type.held_quantity, 0)
         self.assertEqual(Reservation.objects.count(), 0)
+
+    def test_create_reservation_releases_expired_holds(self):
+        organizer = User.objects.create_user(
+            username="expiredholdorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expiredholdcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expired Hold Test Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=5,
+            held_quantity=5,
+        )
+
+        expired_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=5,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        new_reservation = create_reservation(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+        )
+
+        expired_reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            expired_reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 1)
+
+        self.assertEqual(
+            new_reservation.status,
+            Reservation.Status.ACTIVE,
+        )
+
+    def test_expired_holds_are_released_even_if_new_reservation_is_rejected(self):
+        organizer = User.objects.create_user(
+            username="expiredrejectorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expiredrejectcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expired Hold Rejection Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=10,
+        )
+
+        expired_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=4,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        with self.assertRaises(ValidationError):
+            create_reservation(
+                customer=customer,
+                ticket_type=ticket_type,
+                quantity=6,
+            )
+
+        expired_reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            expired_reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 6)
