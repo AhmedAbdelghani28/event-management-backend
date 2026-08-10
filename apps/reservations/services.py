@@ -9,6 +9,49 @@ from apps.events.models import Event, TicketType
 from .models import Reservation
 
 
+def _expire_reservations_for_ticket_type_locked(
+    *,
+    ticket_type,
+    now,
+):
+    expired_reservations = list(
+        Reservation.objects
+        .select_for_update()
+        .filter(
+            ticket_type=ticket_type,
+            status=Reservation.Status.ACTIVE,
+            expires_at__lte=now,
+        )
+    )
+
+    if not expired_reservations:
+        return
+
+    released_quantity = sum(
+        expired_reservation.quantity
+        for expired_reservation in expired_reservations
+    )
+
+    Reservation.objects.filter(
+        pk__in=[
+            expired_reservation.pk
+            for expired_reservation in expired_reservations
+        ]
+    ).update(
+        status=Reservation.Status.EXPIRED,
+        updated_at=now,
+    )
+
+    ticket_type.held_quantity -= released_quantity
+
+    ticket_type.save(
+        update_fields=[
+            "held_quantity",
+            "updated_at",
+        ]
+    )
+
+
 def create_reservation(
     *,
     customer,
@@ -54,40 +97,10 @@ def create_reservation(
                 }
             )
 
-        expired_reservations = list(
-            Reservation.objects
-            .select_for_update()
-            .filter(
-                ticket_type=locked_ticket_type,
-                status=Reservation.Status.ACTIVE,
-                expires_at__lte=now,
-            )
+        _expire_reservations_for_ticket_type_locked(
+            ticket_type=locked_ticket_type,
+            now=now,
         )
-
-        if expired_reservations:
-            released_quantity = sum(
-                expired_reservation.quantity
-                for expired_reservation in expired_reservations
-            )
-
-            Reservation.objects.filter(
-                pk__in=[
-                    expired_reservation.pk
-                    for expired_reservation in expired_reservations
-                ]
-            ).update(
-                status=Reservation.Status.EXPIRED,
-                updated_at=now,
-            )
-
-            locked_ticket_type.held_quantity -= released_quantity
-
-            locked_ticket_type.save(
-                update_fields=[
-                    "held_quantity",
-                    "updated_at",
-                ]
-            )
 
         if quantity > locked_ticket_type.available_quantity:
             insufficient_inventory = True
