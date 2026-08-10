@@ -44,7 +44,12 @@ CELERY_BROKER_URL = (
 CELERY_TASK_IGNORE_RESULT = True
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
-
+CELERY_BEAT_SCHEDULE = {
+    "expire-due-reservations": {
+        "task": "apps.reservations.tasks.expire_due_reservations",
+        "schedule": 60.0,
+    },
+}
 # Application definition
 
 INSTALLED_APPS = [
