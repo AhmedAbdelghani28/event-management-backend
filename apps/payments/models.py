@@ -80,4 +80,9 @@ class PaymentAttempt(models.Model):
                 condition=models.Q(amount_cents__gt=0),
                 name="payment_attempt_amount_positive",
             ),
+            models.UniqueConstraint(
+                fields=["reservation"],
+                condition=models.Q(status="PENDING"),
+                name="payment_attempt_one_pending_per_reservation",
+            ),
         ]
