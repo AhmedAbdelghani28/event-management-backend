@@ -48,3 +48,11 @@ def _calculate_payment_amount(
         reservation.quantity
         * reservation.ticket_type.price_cents
     )
+def _validate_idempotency_key(
+    *,
+    idempotency_key,
+):
+    if not idempotency_key or not idempotency_key.strip():
+        raise ValidationError(
+            {"idempotency_key": "Idempotency key is required."}
+        )

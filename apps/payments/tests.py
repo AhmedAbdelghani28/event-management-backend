@@ -12,6 +12,7 @@ from .models import PaymentAttempt
 
 from .services import (
     _calculate_payment_amount,
+    _validate_idempotency_key,
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
     _validate_payment_reservation_status,
@@ -562,3 +563,15 @@ class PaymentServiceTests(TestCase):
         )
 
         self.assertEqual(amount_cents, 7500)
+
+    def test_empty_idempotency_key_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            _validate_idempotency_key(
+                idempotency_key="",
+            )
+
+    def test_whitespace_idempotency_key_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            _validate_idempotency_key(
+                idempotency_key="   ",
+            )
