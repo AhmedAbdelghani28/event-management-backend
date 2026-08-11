@@ -5,6 +5,12 @@ from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
 from django.db import transaction
+from apps.orders.models import Order, Ticket
+from apps.orders.services import (
+    _generate_ticket_code,
+    calculate_order_amounts,
+)
+from apps.reconciliation.models import Reconciliation
 def _validate_payment_customer(
     *,
     reservation,

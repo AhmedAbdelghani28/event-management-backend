@@ -8,8 +8,10 @@ from apps.events.models import Event, TicketType
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
 from .services import _generate_ticket_code
+from apps.reconciliation.models import Reconciliation
 User = get_user_model()
 from .services import (
+    _create_order_for_successful_payment,
     _generate_ticket_code,
     calculate_order_amounts,
 )
@@ -350,4 +352,86 @@ class OrderServiceTests(TestCase):
         self.assertEqual(
             amounts["organizer_net_cents"],
             0,
+        )
+
+    def test_create_order_for_successful_payment_creates_order_tickets_and_reconciliation(self):
+        organizer = User.objects.create_user(
+            username="successfulorderorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="successfulordercustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Successful Order Creation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=3,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="successful-order-key",
+            merchant_reference="successful-order-reference",
+            amount_cents=7500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        order = _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+
+        self.assertEqual(
+            order.status,
+            Order.Status.CONFIRMED,
+        )
+
+        self.assertEqual(
+            order.gross_amount_cents,
+            7500,
+        )
+
+        self.assertEqual(
+            order.platform_fee_cents,
+            500,
+        )
+
+        self.assertEqual(
+            order.organizer_net_cents,
+            7000,
+        )
+
+        self.assertEqual(
+            Ticket.objects.filter(order=order).count(),
+            3,
+        )
+
+        self.assertTrue(
+            Reconciliation.objects.filter(
+                order=order,
+                status=Reconciliation.Status.NOT_RECONCILED,
+            ).exists()
         )
