@@ -10,7 +10,11 @@ from apps.reservations.models import Reservation
 
 from .models import PaymentAttempt
 
-
+from .services import (
+    _validate_payment_customer,
+    _validate_payment_reservation_not_expired,
+    _validate_payment_reservation_status,
+)
 User = get_user_model()
 
 
@@ -430,4 +434,87 @@ class PaymentServiceTests(TestCase):
             _validate_payment_customer(
                 reservation=reservation,
                 customer=other_customer,
+            )
+
+    def test_cancelled_reservation_cannot_start_payment(self):
+        organizer = User.objects.create_user(
+            username="cancelledpaymentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="cancelledpaymentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Cancelled Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CANCELLED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_reservation_status(
+                reservation=reservation,
+            )
+
+    def test_active_but_expired_reservation_cannot_start_payment(self):
+        organizer = User.objects.create_user(
+            username="expiredpaymentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expiredpaymentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expired Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_reservation_not_expired(
+                reservation=reservation,
             )

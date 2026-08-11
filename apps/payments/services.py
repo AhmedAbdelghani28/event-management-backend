@@ -1,5 +1,5 @@
 from django.core.exceptions import ValidationError
-
+from django.utils import timezone
 
 def _validate_payment_customer(
     *,
@@ -16,5 +16,27 @@ def _validate_payment_customer(
             {
                 "reservation":
                 "You cannot start a payment for another customer's reservation."
+            }
+        )
+def _validate_payment_reservation_status(
+    *,
+    reservation,
+):
+    if reservation.status != reservation.Status.ACTIVE:
+        raise ValidationError(
+            {
+                "reservation":
+                "Payments can only be started for active reservations."
+            }
+        )
+def _validate_payment_reservation_not_expired(
+    *,
+    reservation,
+):
+    if reservation.expires_at <= timezone.now():
+        raise ValidationError(
+            {
+                "reservation":
+                "Payments cannot be started for expired reservations."
             }
         )
