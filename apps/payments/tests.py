@@ -12,6 +12,7 @@ from .models import PaymentAttempt
 
 from .services import (
     _calculate_payment_amount,
+    _get_existing_idempotent_payment_attempt,
     _validate_idempotency_key,
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
@@ -574,4 +575,169 @@ class PaymentServiceTests(TestCase):
         with self.assertRaises(ValidationError):
             _validate_idempotency_key(
                 idempotency_key="   ",
+            )
+
+    def test_same_idempotency_key_and_same_request_returns_existing_attempt(self):
+        organizer = User.objects.create_user(
+            username="sameidempotencyorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="sameidempotencycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Same Idempotency Request Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        existing_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="same-request-key",
+            merchant_reference="same-request-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        result = _get_existing_idempotent_payment_attempt(
+            reservation=reservation,
+            idempotency_key="same-request-key",
+            amount_cents=5000,
+        )
+
+        self.assertEqual(result.id, existing_attempt.id)
+
+    def test_same_idempotency_key_with_different_amount_is_rejected(self):
+        organizer = User.objects.create_user(
+            username="differentamountorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="differentamountcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Different Idempotency Amount Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="different-amount-key",
+            merchant_reference="different-amount-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        with self.assertRaises(ValidationError):
+            _get_existing_idempotent_payment_attempt(
+                reservation=reservation,
+                idempotency_key="different-amount-key",
+                amount_cents=7500,
+            )
+
+    def test_same_idempotency_key_with_different_reservation_is_rejected(self):
+        organizer = User.objects.create_user(
+            username="differentreservationorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="differentreservationcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Different Idempotency Reservation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        first_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        second_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=first_reservation,
+            idempotency_key="different-reservation-key",
+            merchant_reference="different-reservation-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        with self.assertRaises(ValidationError):
+            _get_existing_idempotent_payment_attempt(
+                reservation=second_reservation,
+                idempotency_key="different-reservation-key",
+                amount_cents=2500,
             )

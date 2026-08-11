@@ -1,6 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-
+from .models import PaymentAttempt
 def _validate_payment_customer(
     *,
     reservation,
@@ -56,3 +56,30 @@ def _validate_idempotency_key(
         raise ValidationError(
             {"idempotency_key": "Idempotency key is required."}
         )
+def _get_existing_idempotent_payment_attempt(
+    *,
+    reservation,
+    idempotency_key,
+    amount_cents,
+):
+    existing_attempt = (
+        PaymentAttempt.objects
+        .filter(idempotency_key=idempotency_key)
+        .first()
+    )
+
+    if existing_attempt is None:
+        return None
+
+    if (
+        existing_attempt.reservation_id != reservation.id
+        or existing_attempt.amount_cents != amount_cents
+    ):
+        raise ValidationError(
+            {
+                "idempotency_key":
+                "This idempotency key was already used for a different payment request."
+            }
+        )
+
+    return existing_attempt
