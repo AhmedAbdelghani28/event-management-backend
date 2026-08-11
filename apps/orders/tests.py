@@ -7,7 +7,7 @@ from .models import Order, Ticket
 from apps.events.models import Event, TicketType
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
-
+from .services import _generate_ticket_code
 User = get_user_model()
 
 
@@ -300,3 +300,11 @@ class TicketModelTests(TestCase):
                     ticket_type=ticket_type,
                     code="ticket-code-123",
                 )
+
+    def test_generate_ticket_code(self):
+        first_code = _generate_ticket_code()
+        second_code = _generate_ticket_code()
+
+        self.assertTrue(first_code.startswith("ticket_"))
+        self.assertTrue(second_code.startswith("ticket_"))
+        self.assertNotEqual(first_code, second_code)
