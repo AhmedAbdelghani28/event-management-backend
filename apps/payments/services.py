@@ -259,3 +259,33 @@ def _confirm_reservation_inventory(
             "updated_at",
         ]
     )
+def _mark_payment_attempt_successful(
+    *,
+    payment_attempt,
+    paymob_transaction_id,
+    provider_reference="",
+):
+    _validate_payment_attempt_can_succeed(
+        payment_attempt
+    )
+
+    payment_attempt.status = (
+        PaymentAttempt.Status.SUCCESSFUL
+    )
+
+    payment_attempt.paymob_transaction_id = (
+        paymob_transaction_id
+    )
+
+    payment_attempt.provider_reference = (
+        provider_reference
+    )
+
+    payment_attempt.save(
+        update_fields=[
+            "status",
+            "paymob_transaction_id",
+            "provider_reference",
+            "updated_at",
+        ]
+    )

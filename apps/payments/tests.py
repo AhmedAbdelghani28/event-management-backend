@@ -22,6 +22,7 @@ from .services import (
     start_payment_attempt,
     _validate_payment_attempt_can_succeed,
     _confirm_reservation_inventory,
+    _mark_payment_attempt_successful,
 )
 
 User = get_user_model()
@@ -1268,4 +1269,71 @@ class PaymentServiceTests(TestCase):
         self.assertEqual(
             reservation.status,
             Reservation.Status.ACTIVE,
+        )
+
+    def test_mark_payment_attempt_successful_updates_status_and_provider_fields(self):
+        organizer = User.objects.create_user(
+            username="successmarkorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="successmarkcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Successful Payment Mark Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="mark-success-key",
+            merchant_reference="mark-success-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        _mark_payment_attempt_successful(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-tx-123",
+            provider_reference="provider-ref-123",
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        self.assertEqual(
+            payment_attempt.paymob_transaction_id,
+            "paymob-tx-123",
+        )
+
+        self.assertEqual(
+            payment_attempt.provider_reference,
+            "provider-ref-123",
         )
