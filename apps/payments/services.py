@@ -367,3 +367,26 @@ def finalize_successful_payment(
         )
 
         return order
+def _mark_payment_compensation_required(
+    *,
+    payment_attempt,
+):
+    if (
+        payment_attempt.status
+        != PaymentAttempt.Status.SUCCESSFUL
+    ):
+        raise ValidationError(
+            "Compensation can only be required "
+            "for a successful payment."
+        )
+
+    payment_attempt.compensation_status = (
+        PaymentAttempt.CompensationStatus.REQUIRED
+    )
+
+    payment_attempt.save(
+        update_fields=[
+            "compensation_status",
+            "updated_at",
+        ]
+    )

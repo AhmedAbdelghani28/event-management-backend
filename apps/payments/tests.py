@@ -25,6 +25,7 @@ from .services import (
     _confirm_reservation_inventory,
     _mark_payment_attempt_successful,
     finalize_successful_payment,
+    _mark_payment_compensation_required,
 )
 
 User = get_user_model()
@@ -1594,3 +1595,75 @@ class PaymentServiceTests(TestCase):
 
         self.assertEqual(ticket_type.held_quantity, 0)
         self.assertEqual(ticket_type.sold_quantity, 3)
+
+    def test_successful_payment_can_require_compensation(self):
+        organizer = User.objects.create_user(
+            username="compensationorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="compensationcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Compensation Required Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.EXPIRED,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="compensation-required-key",
+            merchant_reference="compensation-required-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+            paymob_transaction_id="compensation-paymob-tx",
+            compensation_status=(
+                PaymentAttempt.CompensationStatus.NONE
+            ),
+        )
+
+        _mark_payment_compensation_required(
+            payment_attempt=payment_attempt,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.compensation_status,
+            PaymentAttempt.CompensationStatus.REQUIRED,
+        )
+
+    def test_pending_payment_cannot_require_compensation(self):
+        payment_attempt = PaymentAttempt(
+            status=PaymentAttempt.Status.PENDING,
+            compensation_status=(
+                PaymentAttempt.CompensationStatus.NONE
+            ),
+        )
+
+        with self.assertRaises(ValidationError):
+            _mark_payment_compensation_required(
+                payment_attempt=payment_attempt,
+            )
