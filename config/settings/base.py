@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "apps.events.apps.EventsConfig",
     "apps.reservations.apps.ReservationsConfig",
     "apps.payments.apps.PaymentsConfig",
+    "apps.orders.apps.OrdersConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
