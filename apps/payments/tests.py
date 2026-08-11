@@ -12,12 +12,13 @@ from .models import PaymentAttempt
 
 from .services import (
     _calculate_payment_amount,
+    _generate_merchant_reference,
     _get_existing_idempotent_payment_attempt,
     _validate_idempotency_key,
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
     _validate_payment_reservation_status,
-    _generate_merchant_reference,
+    start_payment_attempt,
 )
 
 User = get_user_model()
@@ -753,3 +754,131 @@ class PaymentServiceTests(TestCase):
         self.assertTrue(first_reference.startswith("pay_"))
         self.assertTrue(second_reference.startswith("pay_"))
         self.assertNotEqual(first_reference, second_reference)
+
+    def test_start_payment_attempt_creates_pending_attempt(self):
+        organizer = User.objects.create_user(
+            username="startpaymentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="startpaymentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Start Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = start_payment_attempt(
+            reservation=reservation,
+            customer=customer,
+            idempotency_key="start-payment-key",
+        )
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.PENDING,
+        )
+
+        self.assertEqual(
+            payment_attempt.reservation_id,
+            reservation.id,
+        )
+
+        self.assertEqual(
+            payment_attempt.amount_cents,
+            5000,
+        )
+
+        self.assertEqual(
+            payment_attempt.idempotency_key,
+            "start-payment-key",
+        )
+
+        self.assertTrue(
+            payment_attempt.merchant_reference.startswith("pay_")
+        )
+
+    def test_start_payment_attempt_with_same_idempotency_key_returns_existing_attempt(self):
+        organizer = User.objects.create_user(
+            username="startidempotencyorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="startidempotencycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Start Payment Idempotency Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        first_attempt = start_payment_attempt(
+            reservation=reservation,
+            customer=customer,
+            idempotency_key="repeated-start-payment-key",
+        )
+
+        second_attempt = start_payment_attempt(
+            reservation=reservation,
+            customer=customer,
+            idempotency_key="repeated-start-payment-key",
+        )
+
+        self.assertEqual(
+            first_attempt.id,
+            second_attempt.id,
+        )
+
+        self.assertEqual(
+            PaymentAttempt.objects.filter(
+                reservation=reservation,
+            ).count(),
+            1,
+        )

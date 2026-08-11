@@ -2,6 +2,9 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
 from uuid import uuid4
+from apps.events.models import TicketType
+from apps.reservations.models import Reservation
+from django.db import transaction
 def _validate_payment_customer(
     *,
     reservation,
@@ -86,3 +89,60 @@ def _get_existing_idempotent_payment_attempt(
     return existing_attempt
 def _generate_merchant_reference():
     return f"pay_{uuid4().hex}"
+def start_payment_attempt(
+    *,
+    reservation,
+    customer,
+    idempotency_key,
+):
+    _validate_payment_customer(
+        reservation=reservation,
+        customer=customer,
+    )
+
+    _validate_idempotency_key(
+        idempotency_key=idempotency_key,
+    )
+
+    amount_cents = _calculate_payment_amount(
+        reservation=reservation,
+    )
+
+    existing_attempt = _get_existing_idempotent_payment_attempt(
+        reservation=reservation,
+        idempotency_key=idempotency_key,
+        amount_cents=amount_cents,
+    )
+
+    if existing_attempt is not None:
+        return existing_attempt
+
+    with transaction.atomic():
+        locked_ticket_type = (
+            TicketType.objects
+            .select_for_update()
+            .get(pk=reservation.ticket_type_id)
+        )
+
+        locked_reservation = (
+            Reservation.objects
+            .select_for_update()
+            .select_related("ticket_type")
+            .get(pk=reservation.pk)
+        )
+
+        _validate_payment_reservation_status(
+            reservation=locked_reservation,
+        )
+
+        _validate_payment_reservation_not_expired(
+            reservation=locked_reservation,
+        )
+
+        return PaymentAttempt.objects.create(
+            reservation=locked_reservation,
+            idempotency_key=idempotency_key,
+            merchant_reference=_generate_merchant_reference(),
+            amount_cents=amount_cents,
+            status=PaymentAttempt.Status.PENDING,
+        )
