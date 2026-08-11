@@ -5,13 +5,9 @@ from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
 from django.db import transaction
-from apps.orders.models import Order, Ticket
 from apps.orders.services import (
-    _generate_ticket_code,
-    calculate_order_amounts,
+    _create_order_for_successful_payment,
 )
-from apps.reconciliation.models import Reconciliation
-
 
 def _validate_payment_customer(
         *,
@@ -289,3 +285,70 @@ def _mark_payment_attempt_successful(
             "updated_at",
         ]
     )
+def _lock_payment_success_rows(
+    *,
+    payment_attempt,
+):
+    reservation_id = payment_attempt.reservation_id
+    ticket_type_id = payment_attempt.reservation.ticket_type_id
+
+    ticket_type = (
+        TicketType.objects
+        .select_for_update()
+        .get(pk=ticket_type_id)
+    )
+
+    reservation = (
+        Reservation.objects
+        .select_for_update()
+        .select_related("ticket_type")
+        .get(pk=reservation_id)
+    )
+
+    locked_payment_attempt = (
+        PaymentAttempt.objects
+        .select_for_update()
+        .get(pk=payment_attempt.pk)
+    )
+
+    return (
+        ticket_type,
+        reservation,
+        locked_payment_attempt,
+    )
+def finalize_successful_payment(
+    *,
+    payment_attempt,
+    paymob_transaction_id,
+    provider_reference="",
+):
+    with transaction.atomic():
+        (
+            ticket_type,
+            reservation,
+            locked_payment_attempt,
+        ) = _lock_payment_success_rows(
+            payment_attempt=payment_attempt,
+        )
+
+        _validate_payment_attempt_can_succeed(
+            locked_payment_attempt
+        )
+
+        _confirm_reservation_inventory(
+            reservation=reservation,
+            ticket_type=ticket_type,
+        )
+
+        _mark_payment_attempt_successful(
+            payment_attempt=locked_payment_attempt,
+            paymob_transaction_id=paymob_transaction_id,
+            provider_reference=provider_reference,
+        )
+
+        order = _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=locked_payment_attempt,
+        )
+
+        return order

@@ -7,7 +7,8 @@ from django.utils import timezone
 from django.core.exceptions import ValidationError
 from apps.events.models import Event, TicketType
 from apps.reservations.models import Reservation
-
+from apps.orders.models import Order, Ticket
+from apps.reconciliation.models import Reconciliation
 from .models import PaymentAttempt
 
 from .services import (
@@ -23,6 +24,7 @@ from .services import (
     _validate_payment_attempt_can_succeed,
     _confirm_reservation_inventory,
     _mark_payment_attempt_successful,
+    finalize_successful_payment,
 )
 
 User = get_user_model()
@@ -1336,4 +1338,96 @@ class PaymentServiceTests(TestCase):
         self.assertEqual(
             payment_attempt.provider_reference,
             "provider-ref-123",
+        )
+
+    def test_finalize_successful_payment_confirms_purchase(self):
+        organizer = User.objects.create_user(
+            username="finalizeorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="finalizecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Successful Finalization Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="finalize-success-key",
+            merchant_reference="finalize-success-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-finalize-tx-123",
+            provider_reference="provider-finalize-ref-123",
+        )
+
+        payment_attempt.refresh_from_db()
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+        order.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.CONFIRMED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 3)
+
+        self.assertEqual(
+            order.status,
+            Order.Status.CONFIRMED,
+        )
+
+        self.assertEqual(
+            order.gross_amount_cents,
+            5000,
+        )
+
+        self.assertEqual(
+            Ticket.objects.filter(order=order).count(),
+            2,
+        )
+
+        self.assertTrue(
+            Reconciliation.objects.filter(
+                order=order,
+                status=Reconciliation.Status.NOT_RECONCILED,
+            ).exists()
         )
