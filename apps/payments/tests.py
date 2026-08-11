@@ -1431,3 +1431,166 @@ class PaymentServiceTests(TestCase):
                 status=Reconciliation.Status.NOT_RECONCILED,
             ).exists()
         )
+
+    def test_finalize_successful_payment_is_idempotent_for_same_transaction(self):
+        organizer = User.objects.create_user(
+            username="idempotentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="idempotentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Idempotent Success Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="idempotent-success-key",
+            merchant_reference="idempotent-success-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        first_order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-idempotent-tx",
+        )
+
+        second_order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-idempotent-tx",
+        )
+
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            first_order.id,
+            second_order.id,
+        )
+
+        self.assertEqual(
+            Order.objects.filter(
+                reservation=reservation
+            ).count(),
+            1,
+        )
+
+        self.assertEqual(
+            Ticket.objects.filter(
+                order=first_order
+            ).count(),
+            2,
+        )
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            0,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            3,
+        )
+
+    def test_finalize_successful_payment_rejects_different_transaction_after_success(self):
+        organizer = User.objects.create_user(
+            username="differenttxorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="differenttxcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Different Transaction Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="different-tx-key",
+            merchant_reference="different-tx-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-original-tx",
+        )
+
+        with self.assertRaises(ValidationError):
+            finalize_successful_payment(
+                payment_attempt=payment_attempt,
+                paymob_transaction_id="paymob-different-tx",
+            )
+
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            Order.objects.filter(
+                reservation=reservation
+            ).count(),
+            1,
+        )
+
+        self.assertEqual(
+            Ticket.objects.filter(
+                order=order
+            ).count(),
+            2,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 3)

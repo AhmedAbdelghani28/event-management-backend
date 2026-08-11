@@ -331,6 +331,21 @@ def finalize_successful_payment(
             payment_attempt=payment_attempt,
         )
 
+        if (
+            locked_payment_attempt.status
+            == PaymentAttempt.Status.SUCCESSFUL
+        ):
+            if (
+                locked_payment_attempt.paymob_transaction_id
+                != paymob_transaction_id
+            ):
+                raise ValidationError(
+                    "Payment attempt was already completed "
+                    "with a different Paymob transaction."
+                )
+
+            return locked_payment_attempt.order
+
         _validate_payment_attempt_can_succeed(
             locked_payment_attempt
         )
