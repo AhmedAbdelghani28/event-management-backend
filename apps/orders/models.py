@@ -1,5 +1,5 @@
 from django.db import models
-
+from apps.events.models import TicketType
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
 
@@ -58,3 +58,33 @@ class Order(models.Model):
                 name="order_amounts_balance",
             ),
         ]
+class Ticket(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "Active"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+    )
+
+    ticket_type = models.ForeignKey(
+        TicketType,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+    )
+
+    code = models.CharField(
+        max_length=255,
+        unique=True,
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
