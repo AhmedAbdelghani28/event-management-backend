@@ -40,3 +40,11 @@ def _validate_payment_reservation_not_expired(
                 "Payments cannot be started for expired reservations."
             }
         )
+def _calculate_payment_amount(
+    *,
+    reservation,
+):
+    return (
+        reservation.quantity
+        * reservation.ticket_type.price_cents
+    )

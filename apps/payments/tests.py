@@ -11,6 +11,7 @@ from apps.reservations.models import Reservation
 from .models import PaymentAttempt
 
 from .services import (
+    _calculate_payment_amount,
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
     _validate_payment_reservation_status,
@@ -518,3 +519,46 @@ class PaymentServiceTests(TestCase):
             _validate_payment_reservation_not_expired(
                 reservation=reservation,
             )
+
+    def test_payment_amount_is_calculated_from_reservation(self):
+        organizer = User.objects.create_user(
+            username="paymentamountserviceorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="paymentamountservicecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Payment Amount Service Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=3,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        amount_cents = _calculate_payment_amount(
+            reservation=reservation,
+        )
+
+        self.assertEqual(amount_cents, 7500)
