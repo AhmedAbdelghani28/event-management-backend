@@ -157,3 +157,35 @@ def start_payment_attempt(
             amount_cents=amount_cents,
             status=PaymentAttempt.Status.PENDING,
         )
+def mark_payment_attempt_failed(
+    *,
+    payment_attempt,
+):
+    with transaction.atomic():
+        locked_attempt = (
+            PaymentAttempt.objects
+            .select_for_update()
+            .get(pk=payment_attempt.pk)
+        )
+
+        if locked_attempt.status == PaymentAttempt.Status.FAILED:
+            return locked_attempt
+
+        if locked_attempt.status != PaymentAttempt.Status.PENDING:
+            raise ValidationError(
+                {
+                    "payment":
+                    "Only pending payment attempts can be marked as failed."
+                }
+            )
+
+        locked_attempt.status = PaymentAttempt.Status.FAILED
+
+        locked_attempt.save(
+            update_fields=[
+                "status",
+                "updated_at",
+            ]
+        )
+
+        return locked_attempt

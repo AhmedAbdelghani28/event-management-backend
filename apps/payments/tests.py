@@ -18,6 +18,7 @@ from .services import (
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
     _validate_payment_reservation_status,
+    mark_payment_attempt_failed,
     start_payment_attempt,
 )
 
@@ -1001,4 +1002,124 @@ class PaymentServiceTests(TestCase):
                 reservation=reservation,
             ).count(),
             2,
+        )
+
+    def test_pending_payment_attempt_can_be_marked_failed(self):
+        organizer = User.objects.create_user(
+            username="markfailedorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="markfailedcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Mark Payment Failed Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="mark-failed-key",
+            merchant_reference="mark-failed-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        failed_attempt = mark_payment_attempt_failed(
+            payment_attempt=payment_attempt,
+        )
+
+        self.assertEqual(
+            failed_attempt.status,
+            PaymentAttempt.Status.FAILED,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.FAILED,
+        )
+
+    def test_mark_payment_attempt_failed_is_idempotent(self):
+        organizer = User.objects.create_user(
+            username="markfailedidempotentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="markfailedidempotentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Idempotent Failed Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="mark-failed-idempotent-key",
+            merchant_reference="mark-failed-idempotent-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        result = mark_payment_attempt_failed(
+            payment_attempt=payment_attempt,
+        )
+
+        self.assertEqual(
+            result.status,
+            PaymentAttempt.Status.FAILED,
+        )
+
+        self.assertEqual(
+            result.id,
+            payment_attempt.id,
         )
