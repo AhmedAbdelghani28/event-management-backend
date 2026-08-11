@@ -9,7 +9,10 @@ from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
 from .services import _generate_ticket_code
 User = get_user_model()
-
+from .services import (
+    _generate_ticket_code,
+    calculate_order_amounts,
+)
 
 class OrderModelTests(TestCase):
     def test_order_gross_amount_must_be_positive(self):
@@ -308,3 +311,43 @@ class TicketModelTests(TestCase):
         self.assertTrue(first_code.startswith("ticket_"))
         self.assertTrue(second_code.startswith("ticket_"))
         self.assertNotEqual(first_code, second_code)
+class OrderServiceTests(TestCase):
+    def test_calculate_order_amounts_uses_fixed_platform_fee(self):
+        amounts = calculate_order_amounts(
+            gross_amount_cents=7500,
+        )
+
+        self.assertEqual(
+            amounts["gross_amount_cents"],
+            7500,
+        )
+
+        self.assertEqual(
+            amounts["platform_fee_cents"],
+            500,
+        )
+
+        self.assertEqual(
+            amounts["organizer_net_cents"],
+            7000,
+        )
+
+    def test_calculate_order_amounts_caps_fee_at_gross_amount(self):
+        amounts = calculate_order_amounts(
+            gross_amount_cents=300,
+        )
+
+        self.assertEqual(
+            amounts["gross_amount_cents"],
+            300,
+        )
+
+        self.assertEqual(
+            amounts["platform_fee_cents"],
+            300,
+        )
+
+        self.assertEqual(
+            amounts["organizer_net_cents"],
+            0,
+        )
