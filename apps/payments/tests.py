@@ -20,6 +20,7 @@ from .services import (
     _validate_payment_reservation_status,
     mark_payment_attempt_failed,
     start_payment_attempt,
+    _validate_payment_attempt_can_succeed,
 )
 
 User = get_user_model()
@@ -1123,3 +1124,32 @@ class PaymentServiceTests(TestCase):
             result.id,
             payment_attempt.id,
         )
+
+    def test_pending_payment_attempt_can_succeed(self):
+        payment_attempt = PaymentAttempt(
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        _validate_payment_attempt_can_succeed(
+            payment_attempt
+        )
+
+    def test_failed_payment_attempt_cannot_succeed(self):
+        payment_attempt = PaymentAttempt(
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_attempt_can_succeed(
+                payment_attempt
+            )
+
+    def test_successful_payment_attempt_cannot_succeed_again(self):
+        payment_attempt = PaymentAttempt(
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        with self.assertRaises(ValidationError):
+            _validate_payment_attempt_can_succeed(
+                payment_attempt
+            )

@@ -195,3 +195,8 @@ def mark_payment_attempt_failed(
         )
 
         return locked_attempt
+def _validate_payment_attempt_can_succeed(payment_attempt):
+    if payment_attempt.status != PaymentAttempt.Status.PENDING:
+        raise ValidationError(
+            "Only a pending payment attempt can be marked successful."
+        )
