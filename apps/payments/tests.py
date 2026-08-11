@@ -939,3 +939,66 @@ class PaymentServiceTests(TestCase):
             ).count(),
             1,
         )
+
+    def test_start_payment_attempt_allows_retry_after_failed_attempt(self):
+        organizer = User.objects.create_user(
+            username="retryfailedorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="retryfailedcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Retry Failed Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="failed-attempt-key",
+            merchant_reference="failed-attempt-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        new_attempt = start_payment_attempt(
+            reservation=reservation,
+            customer=customer,
+            idempotency_key="retry-attempt-key",
+        )
+
+        self.assertEqual(
+            new_attempt.status,
+            PaymentAttempt.Status.PENDING,
+        )
+
+        self.assertEqual(
+            PaymentAttempt.objects.filter(
+                reservation=reservation,
+            ).count(),
+            2,
+        )
