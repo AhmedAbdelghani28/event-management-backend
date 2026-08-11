@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
+from uuid import uuid4
 def _validate_payment_customer(
     *,
     reservation,
@@ -83,3 +84,5 @@ def _get_existing_idempotent_payment_attempt(
         )
 
     return existing_attempt
+def _generate_merchant_reference():
+    return f"pay_{uuid4().hex}"

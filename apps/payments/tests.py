@@ -17,7 +17,9 @@ from .services import (
     _validate_payment_customer,
     _validate_payment_reservation_not_expired,
     _validate_payment_reservation_status,
+    _generate_merchant_reference,
 )
+
 User = get_user_model()
 
 
@@ -347,6 +349,8 @@ class PaymentAttemptModelTests(TestCase):
                     status=PaymentAttempt.Status.FAILED,
                     paymob_transaction_id="paymob-txn-123",
                 )
+
+
 class PaymentServiceTests(TestCase):
     def test_organizer_cannot_start_payment(self):
         organizer = User.objects.create_user(
@@ -741,3 +745,11 @@ class PaymentServiceTests(TestCase):
                 idempotency_key="different-reservation-key",
                 amount_cents=2500,
             )
+
+    def test_generate_merchant_reference(self):
+        first_reference = _generate_merchant_reference()
+        second_reference = _generate_merchant_reference()
+
+        self.assertTrue(first_reference.startswith("pay_"))
+        self.assertTrue(second_reference.startswith("pay_"))
+        self.assertNotEqual(first_reference, second_reference)
