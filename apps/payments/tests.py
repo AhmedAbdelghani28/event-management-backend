@@ -882,3 +882,60 @@ class PaymentServiceTests(TestCase):
             ).count(),
             1,
         )
+
+    def test_start_payment_attempt_rejects_second_pending_attempt(self):
+        organizer = User.objects.create_user(
+            username="secondpendingorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="secondpendingcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Second Pending Payment Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        start_payment_attempt(
+            reservation=reservation,
+            customer=customer,
+            idempotency_key="first-pending-key",
+        )
+
+        with self.assertRaises(ValidationError):
+            start_payment_attempt(
+                reservation=reservation,
+                customer=customer,
+                idempotency_key="second-pending-key",
+            )
+
+        self.assertEqual(
+            PaymentAttempt.objects.filter(
+                reservation=reservation,
+            ).count(),
+            1,
+        )

@@ -139,6 +139,17 @@ def start_payment_attempt(
             reservation=locked_reservation,
         )
 
+        if PaymentAttempt.objects.filter(
+                reservation=locked_reservation,
+                status=PaymentAttempt.Status.PENDING,
+        ).exists():
+            raise ValidationError(
+                {
+                    "payment":
+                        "A payment attempt is already pending for this reservation."
+                }
+            )
+
         return PaymentAttempt.objects.create(
             reservation=locked_reservation,
             idempotency_key=idempotency_key,
