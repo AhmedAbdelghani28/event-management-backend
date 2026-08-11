@@ -21,6 +21,7 @@ from .services import (
     mark_payment_attempt_failed,
     start_payment_attempt,
     _validate_payment_attempt_can_succeed,
+    _confirm_reservation_inventory,
 )
 
 User = get_user_model()
@@ -1153,3 +1154,118 @@ class PaymentServiceTests(TestCase):
             _validate_payment_attempt_can_succeed(
                 payment_attempt
             )
+
+    def test_confirm_reservation_inventory_moves_held_to_sold(self):
+        organizer = User.objects.create_user(
+            username="inventoryorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="inventorycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Inventory Confirmation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=3,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        _confirm_reservation_inventory(
+            reservation=reservation,
+            ticket_type=ticket_type,
+        )
+
+        ticket_type.refresh_from_db()
+        reservation.refresh_from_db()
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            0,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            5,
+        )
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.CONFIRMED,
+        )
+
+    def test_confirm_reservation_inventory_rejects_insufficient_held_quantity(self):
+        organizer = User.objects.create_user(
+            username="insufficientheldorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="insufficientheldcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Insufficient Held Inventory Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=1,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=3,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        with self.assertRaises(ValidationError):
+            _confirm_reservation_inventory(
+                reservation=reservation,
+                ticket_type=ticket_type,
+            )
+
+        ticket_type.refresh_from_db()
+        reservation.refresh_from_db()
+
+        self.assertEqual(ticket_type.held_quantity, 1)
+        self.assertEqual(ticket_type.sold_quantity, 2)
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.ACTIVE,
+        )

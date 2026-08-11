@@ -11,10 +11,12 @@ from apps.orders.services import (
     calculate_order_amounts,
 )
 from apps.reconciliation.models import Reconciliation
+
+
 def _validate_payment_customer(
-    *,
-    reservation,
-    customer,
+        *,
+        reservation,
+        customer,
 ):
     if customer.role != customer.Role.CUSTOMER:
         raise ValidationError(
@@ -25,52 +27,62 @@ def _validate_payment_customer(
         raise ValidationError(
             {
                 "reservation":
-                "You cannot start a payment for another customer's reservation."
+                    "You cannot start a payment for another customer's reservation."
             }
         )
+
+
 def _validate_payment_reservation_status(
-    *,
-    reservation,
+        *,
+        reservation,
 ):
     if reservation.status != reservation.Status.ACTIVE:
         raise ValidationError(
             {
                 "reservation":
-                "Payments can only be started for active reservations."
+                    "Payments can only be started for active reservations."
             }
         )
+
+
 def _validate_payment_reservation_not_expired(
-    *,
-    reservation,
+        *,
+        reservation,
 ):
     if reservation.expires_at <= timezone.now():
         raise ValidationError(
             {
                 "reservation":
-                "Payments cannot be started for expired reservations."
+                    "Payments cannot be started for expired reservations."
             }
         )
+
+
 def _calculate_payment_amount(
-    *,
-    reservation,
+        *,
+        reservation,
 ):
     return (
-        reservation.quantity
-        * reservation.ticket_type.price_cents
+            reservation.quantity
+            * reservation.ticket_type.price_cents
     )
+
+
 def _validate_idempotency_key(
-    *,
-    idempotency_key,
+        *,
+        idempotency_key,
 ):
     if not idempotency_key or not idempotency_key.strip():
         raise ValidationError(
             {"idempotency_key": "Idempotency key is required."}
         )
+
+
 def _get_existing_idempotent_payment_attempt(
-    *,
-    reservation,
-    idempotency_key,
-    amount_cents,
+        *,
+        reservation,
+        idempotency_key,
+        amount_cents,
 ):
     existing_attempt = (
         PaymentAttempt.objects
@@ -82,24 +94,28 @@ def _get_existing_idempotent_payment_attempt(
         return None
 
     if (
-        existing_attempt.reservation_id != reservation.id
-        or existing_attempt.amount_cents != amount_cents
+            existing_attempt.reservation_id != reservation.id
+            or existing_attempt.amount_cents != amount_cents
     ):
         raise ValidationError(
             {
                 "idempotency_key":
-                "This idempotency key was already used for a different payment request."
+                    "This idempotency key was already used for a different payment request."
             }
         )
 
     return existing_attempt
+
+
 def _generate_merchant_reference():
     return f"pay_{uuid4().hex}"
+
+
 def start_payment_attempt(
-    *,
-    reservation,
-    customer,
-    idempotency_key,
+        *,
+        reservation,
+        customer,
+        idempotency_key,
 ):
     _validate_payment_customer(
         reservation=reservation,
@@ -163,9 +179,11 @@ def start_payment_attempt(
             amount_cents=amount_cents,
             status=PaymentAttempt.Status.PENDING,
         )
+
+
 def mark_payment_attempt_failed(
-    *,
-    payment_attempt,
+        *,
+        payment_attempt,
 ):
     with transaction.atomic():
         locked_attempt = (
@@ -181,7 +199,7 @@ def mark_payment_attempt_failed(
             raise ValidationError(
                 {
                     "payment":
-                    "Only pending payment attempts can be marked as failed."
+                        "Only pending payment attempts can be marked as failed."
                 }
             )
 
@@ -195,8 +213,49 @@ def mark_payment_attempt_failed(
         )
 
         return locked_attempt
+
+
 def _validate_payment_attempt_can_succeed(payment_attempt):
     if payment_attempt.status != PaymentAttempt.Status.PENDING:
         raise ValidationError(
             "Only a pending payment attempt can be marked successful."
         )
+
+
+def _confirm_reservation_inventory(
+        *,
+        reservation,
+        ticket_type,
+):
+    _validate_payment_reservation_status(
+        reservation=reservation
+    )
+
+    _validate_payment_reservation_not_expired(
+        reservation=reservation
+    )
+
+    if ticket_type.held_quantity < reservation.quantity:
+        raise ValidationError(
+            "Ticket inventory is inconsistent with the reservation."
+        )
+
+    ticket_type.held_quantity -= reservation.quantity
+    ticket_type.sold_quantity += reservation.quantity
+
+    ticket_type.save(
+        update_fields=[
+            "held_quantity",
+            "sold_quantity",
+            "updated_at",
+        ]
+    )
+
+    reservation.status = Reservation.Status.CONFIRMED
+
+    reservation.save(
+        update_fields=[
+            "status",
+            "updated_at",
+        ]
+    )
