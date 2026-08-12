@@ -4,8 +4,11 @@ from .services import _validate_payment_customer
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from django.core.exceptions import ValidationError
+from rest_framework import status
+from rest_framework.test import APITestCase
 from apps.events.models import Event, TicketType
 from apps.reservations.models import Reservation
 from apps.orders.models import Order, Ticket
@@ -2542,3 +2545,100 @@ class CreatePaymobPaymentIntentionTests(TestCase):
             "existing-client-secret",
         )
         self.assertIsNone(fake_client.received_data)
+
+
+class StartPaymentApiTests(APITestCase):
+    @override_settings(
+        PAYMOB_SECRET_KEY="paymob-secret-key",
+        PAYMOB_INTEGRATION_ID="12345",
+        PAYMOB_CURRENCY="EGP",
+        PAYMOB_BILLING_COUNTRY="EG",
+        PAYMOB_DEFAULT_BILLING_PHONE_NUMBER="+201000000000",
+    )
+    @patch("apps.payments.providers.paymob.requests.post")
+    def test_customer_can_start_paymob_checkout(self, mock_post):
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "id": "api-paymob-intention-id",
+            "client_secret": "api-client-secret",
+        }
+        mock_post.return_value = response
+
+        organizer = User.objects.create_user(
+            username="apistartorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apistartcustomer",
+            email="apistart@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API Start Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        self.client.force_authenticate(user=customer)
+
+        api_response = self.client.post(
+            reverse("payment_start"),
+            {
+                "reservation_id": reservation.id,
+            },
+            HTTP_IDEMPOTENCY_KEY="api-start-idempotency-key",
+            format="json",
+        )
+
+        self.assertEqual(
+            api_response.status_code,
+            status.HTTP_201_CREATED,
+        )
+        self.assertEqual(
+            api_response.data["paymob_intention_id"],
+            "api-paymob-intention-id",
+        )
+        self.assertEqual(
+            api_response.data["client_secret"],
+            "api-client-secret",
+        )
+
+        payment_attempt = PaymentAttempt.objects.get(
+            id=api_response.data["payment_attempt_id"],
+        )
+
+        self.assertEqual(
+            payment_attempt.reservation_id,
+            reservation.id,
+        )
+        self.assertEqual(
+            payment_attempt.idempotency_key,
+            "api-start-idempotency-key",
+        )
+        self.assertEqual(
+            payment_attempt.paymob_client_secret,
+            "api-client-secret",
+        )

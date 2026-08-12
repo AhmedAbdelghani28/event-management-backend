@@ -1,3 +1,86 @@
-from django.shortcuts import render
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-# Create your views here.
+from apps.accounts.permissions import IsCustomer
+from apps.reservations.models import Reservation
+from .providers.paymob import PaymobClientError
+from .services import (
+    create_paymob_payment_intention,
+    start_payment_attempt,
+)
+
+
+def _validation_error_detail(error):
+    if hasattr(error, "message_dict"):
+        return error.message_dict
+
+    if hasattr(error, "messages"):
+        return {"detail": error.messages}
+
+    return {"detail": str(error)}
+
+
+class StartPaymentView(APIView):
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        reservation_id = request.data.get("reservation_id")
+        idempotency_key = (
+            request.headers.get("Idempotency-Key")
+            or request.data.get("idempotency_key")
+            or ""
+        ).strip()
+
+        if not reservation_id:
+            return Response(
+                {"reservation_id": "Reservation ID is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            reservation = (
+                Reservation.objects
+                .select_related(
+                    "customer",
+                    "ticket_type",
+                    "ticket_type__event",
+                )
+                .get(pk=reservation_id)
+            )
+
+            payment_attempt = start_payment_attempt(
+                reservation=reservation,
+                customer=request.user,
+                idempotency_key=idempotency_key,
+            )
+
+            intention = create_paymob_payment_intention(
+                payment_attempt=payment_attempt,
+            )
+        except Reservation.DoesNotExist:
+            return Response(
+                {"reservation_id": "Reservation was not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except DjangoValidationError as error:
+            return Response(
+                _validation_error_detail(error),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except PaymobClientError:
+            return Response(
+                {"payment": "Unable to start Paymob checkout."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        return Response(
+            {
+                "payment_attempt_id": payment_attempt.id,
+                "merchant_reference": payment_attempt.merchant_reference,
+                "paymob_intention_id": intention.intention_id,
+                "client_secret": intention.client_secret,
+            },
+            status=status.HTTP_201_CREATED,
+        )

@@ -1,4 +1,5 @@
 from apps.accounts.views import MeView
+from apps.payments.views import StartPaymentView
 from django.contrib import admin
 from django.urls import path
 from rest_framework_simplejwt.views import (
@@ -23,5 +24,10 @@ urlpatterns = [
         "api/auth/me/",
         MeView.as_view(),
         name="me",
+    ),
+    path(
+        "api/payments/start/",
+        StartPaymentView.as_view(),
+        name="payment_start",
     ),
 ]
