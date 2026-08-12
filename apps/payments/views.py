@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsCustomer
 from apps.reservations.models import Reservation
+from .models import PaymentAttempt
 from .providers.paymob import (
     PaymobClientError,
     build_unified_checkout_url,
@@ -13,6 +14,7 @@ from .providers.paymob import (
 )
 from .services import (
     create_paymob_payment_intention,
+    process_paymob_transaction_webhook,
     start_payment_attempt,
 )
 
@@ -109,7 +111,25 @@ class PaymobWebhookView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            result = process_paymob_transaction_webhook(
+                payload=request.data,
+            )
+        except PaymentAttempt.DoesNotExist:
+            return Response(
+                {"detail": "Payment attempt was not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except DjangoValidationError as error:
+            return Response(
+                _validation_error_detail(error),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         return Response(
-            {"detail": "Paymob webhook verified."},
+            {
+                "detail": "Paymob webhook processed.",
+                "processed": result["processed"],
+            },
             status=status.HTTP_202_ACCEPTED,
         )

@@ -263,6 +263,102 @@ def create_paymob_payment_intention(
     return intention
 
 
+def _get_paymob_webhook_transaction(*, payload):
+    return payload.get("obj", payload)
+
+
+def _get_paymob_transaction_order(*, transaction_payload):
+    order = transaction_payload.get("order", {})
+
+    if isinstance(order, dict):
+        return order
+
+    return {
+        "id": order,
+    }
+
+
+def _get_paymob_webhook_merchant_reference(*, transaction_payload):
+    order = _get_paymob_transaction_order(
+        transaction_payload=transaction_payload,
+    )
+
+    return (
+        order.get("merchant_order_id")
+        or order.get("special_reference")
+        or transaction_payload.get("merchant_order_id")
+        or transaction_payload.get("special_reference")
+        or ""
+    )
+
+
+def _get_paymob_webhook_provider_reference(*, transaction_payload):
+    order = _get_paymob_transaction_order(
+        transaction_payload=transaction_payload,
+    )
+
+    order_id = order.get("id")
+
+    if order_id is None:
+        return ""
+
+    return str(order_id)
+
+
+def _is_paymob_successful_transaction(*, transaction_payload):
+    return (
+        transaction_payload.get("success") is True
+        and transaction_payload.get("pending") is False
+        and transaction_payload.get("is_refunded") is not True
+        and transaction_payload.get("is_voided") is not True
+    )
+
+
+def process_paymob_transaction_webhook(*, payload):
+    transaction_payload = _get_paymob_webhook_transaction(
+        payload=payload,
+    )
+
+    merchant_reference = _get_paymob_webhook_merchant_reference(
+        transaction_payload=transaction_payload,
+    )
+
+    if not merchant_reference:
+        raise ValidationError(
+            {
+                "merchant_reference":
+                    "Paymob webhook did not include a merchant reference."
+            }
+        )
+
+    payment_attempt = PaymentAttempt.objects.get(
+        merchant_reference=merchant_reference,
+    )
+
+    if not _is_paymob_successful_transaction(
+        transaction_payload=transaction_payload,
+    ):
+        return {
+            "processed": False,
+            "payment_attempt": payment_attempt,
+            "order": None,
+        }
+
+    order = finalize_successful_payment(
+        payment_attempt=payment_attempt,
+        paymob_transaction_id=str(transaction_payload["id"]),
+        provider_reference=_get_paymob_webhook_provider_reference(
+            transaction_payload=transaction_payload,
+        ),
+    )
+
+    return {
+        "processed": True,
+        "payment_attempt": payment_attempt,
+        "order": order,
+    }
+
+
 def start_payment_attempt(
         *,
         reservation,

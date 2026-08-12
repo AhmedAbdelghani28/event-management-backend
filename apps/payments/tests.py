@@ -43,6 +43,7 @@ from .services import (
     _expire_reservation_for_late_payment_success,
     build_paymob_payment_intention_data,
     create_paymob_payment_intention,
+    process_paymob_transaction_webhook,
 )
 
 User = get_user_model()
@@ -2677,7 +2678,65 @@ class StartPaymentApiTests(APITestCase):
 
 
 class PaymobWebhookTests(APITestCase):
-    def _transaction_payload(self):
+    def _create_pending_payment_attempt(
+        self,
+        *,
+        merchant_reference="webhook-merchant-reference",
+    ):
+        organizer = User.objects.create_user(
+            username=f"{merchant_reference}-organizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username=f"{merchant_reference}-customer",
+            email=f"{merchant_reference}@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Webhook Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key=f"{merchant_reference}-key",
+            merchant_reference=merchant_reference,
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        return payment_attempt
+
+    def _transaction_payload(
+        self,
+        *,
+        merchant_reference="webhook-merchant-reference",
+        success=True,
+        pending=False,
+    ):
         return {
             "type": "TRANSACTION",
             "obj": {
@@ -2696,15 +2755,16 @@ class PaymobWebhookTests(APITestCase):
                 "is_voided": False,
                 "order": {
                     "id": 98765,
+                    "merchant_order_id": merchant_reference,
                 },
                 "owner": 111,
-                "pending": False,
+                "pending": pending,
                 "source_data": {
                     "pan": "2346",
                     "sub_type": "MasterCard",
                     "type": "card",
                 },
-                "success": True,
+                "success": success,
             },
         }
 
@@ -2747,9 +2807,77 @@ class PaymobWebhookTests(APITestCase):
             expected_hmac,
         )
 
+    def test_process_paymob_transaction_webhook_finalizes_success(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-process-reference",
+        )
+
+        result = process_paymob_transaction_webhook(
+            payload=self._transaction_payload(
+                merchant_reference="webhook-process-reference",
+            ),
+        )
+
+        payment_attempt.refresh_from_db()
+        payment_attempt.reservation.refresh_from_db()
+        payment_attempt.reservation.ticket_type.refresh_from_db()
+
+        self.assertTrue(result["processed"])
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+        self.assertEqual(
+            payment_attempt.paymob_transaction_id,
+            "12345",
+        )
+        self.assertEqual(
+            payment_attempt.provider_reference,
+            "98765",
+        )
+        self.assertEqual(
+            payment_attempt.reservation.status,
+            Reservation.Status.CONFIRMED,
+        )
+        self.assertTrue(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
+    def test_process_paymob_transaction_webhook_ignores_pending_transaction(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-pending-reference",
+        )
+
+        result = process_paymob_transaction_webhook(
+            payload=self._transaction_payload(
+                merchant_reference="webhook-pending-reference",
+                pending=True,
+            ),
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertFalse(result["processed"])
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.PENDING,
+        )
+        self.assertFalse(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
     @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
     def test_paymob_webhook_accepts_valid_hmac(self):
-        payload = self._transaction_payload()
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-api-reference",
+        )
+        payload = self._transaction_payload(
+            merchant_reference="webhook-api-reference",
+        )
         valid_hmac = compute_transaction_hmac(
             payload=payload,
         )
@@ -2763,6 +2891,14 @@ class PaymobWebhookTests(APITestCase):
         self.assertEqual(
             response.status_code,
             status.HTTP_202_ACCEPTED,
+        )
+        self.assertTrue(response.data["processed"])
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
         )
 
     @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
