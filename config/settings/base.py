@@ -148,7 +148,25 @@ REST_FRAMEWORK = {
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
 }
+PAYMOB_SECRET_KEY = env(
+    "PAYMOB_SECRET_KEY",
+    default="",
+)
 
+PAYMOB_PUBLIC_KEY = env(
+    "PAYMOB_PUBLIC_KEY",
+    default="",
+)
+
+PAYMOB_INTEGRATION_ID = env(
+    "PAYMOB_INTEGRATION_ID",
+    default="",
+)
+
+PAYMOB_HMAC_SECRET = env(
+    "PAYMOB_HMAC_SECRET",
+    default="",
+)
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
