@@ -2870,6 +2870,31 @@ class PaymobWebhookTests(APITestCase):
             ).exists()
         )
 
+    def test_process_paymob_transaction_webhook_marks_failure(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-failed-reference",
+        )
+
+        result = process_paymob_transaction_webhook(
+            payload=self._transaction_payload(
+                merchant_reference="webhook-failed-reference",
+                success=False,
+            ),
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertTrue(result["processed"])
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.FAILED,
+        )
+        self.assertFalse(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
     @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
     def test_paymob_webhook_accepts_valid_hmac(self):
         payment_attempt = self._create_pending_payment_attempt(

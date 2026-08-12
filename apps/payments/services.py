@@ -314,6 +314,13 @@ def _is_paymob_successful_transaction(*, transaction_payload):
     )
 
 
+def _is_paymob_failed_transaction(*, transaction_payload):
+    return (
+        transaction_payload.get("success") is False
+        and transaction_payload.get("pending") is False
+    )
+
+
 def process_paymob_transaction_webhook(*, payload):
     transaction_payload = _get_paymob_webhook_transaction(
         payload=payload,
@@ -338,6 +345,19 @@ def process_paymob_transaction_webhook(*, payload):
     if not _is_paymob_successful_transaction(
         transaction_payload=transaction_payload,
     ):
+        if _is_paymob_failed_transaction(
+            transaction_payload=transaction_payload,
+        ):
+            failed_attempt = mark_payment_attempt_failed(
+                payment_attempt=payment_attempt,
+            )
+
+            return {
+                "processed": True,
+                "payment_attempt": failed_attempt,
+                "order": None,
+            }
+
         return {
             "processed": False,
             "payment_attempt": payment_attempt,
