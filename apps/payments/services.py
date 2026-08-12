@@ -408,5 +408,37 @@ def _payment_success_requires_compensation(
 
     return False
 
+def _expire_reservation_for_late_payment_success(
+    *,
+    reservation,
+    ticket_type,
+):
+    if reservation.status != Reservation.Status.ACTIVE:
+        return
 
+    if reservation.expires_at > timezone.now():
+        return
+
+    if ticket_type.held_quantity < reservation.quantity:
+        raise ValidationError(
+            "Ticket inventory is inconsistent with the reservation."
+        )
+
+    ticket_type.held_quantity -= reservation.quantity
+
+    ticket_type.save(
+        update_fields=[
+            "held_quantity",
+            "updated_at",
+        ]
+    )
+
+    reservation.status = Reservation.Status.EXPIRED
+
+    reservation.save(
+        update_fields=[
+            "status",
+            "updated_at",
+        ]
+    )
 

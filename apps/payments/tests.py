@@ -27,6 +27,7 @@ from .services import (
     finalize_successful_payment,
     _mark_payment_compensation_required,
     _payment_success_requires_compensation,
+    _expire_reservation_for_late_payment_success,
 )
 
 User = get_user_model()
@@ -1732,3 +1733,187 @@ class PaymentServiceTests(TestCase):
         self.assertTrue(
             requires_compensation
         )
+
+    def test_late_payment_success_expires_active_reservation_and_releases_hold(self):
+        organizer = User.objects.create_user(
+            username="latepaymentorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="latepaymentcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Late Payment Expiration Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        _expire_reservation_for_late_payment_success(
+            reservation=reservation,
+            ticket_type=ticket_type,
+        )
+
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            0,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            1,
+        )
+
+    def test_late_payment_success_does_not_release_already_expired_reservation_twice(self):
+        organizer = User.objects.create_user(
+            username="alreadyexpiredorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="alreadyexpiredcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Already Expired Reservation Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=0,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.EXPIRED,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        _expire_reservation_for_late_payment_success(
+            reservation=reservation,
+            ticket_type=ticket_type,
+        )
+
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            0,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            1,
+        )
+
+    def test_late_payment_success_does_not_expire_active_unexpired_reservation(self):
+        organizer = User.objects.create_user(
+            username="validholdorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="validholdcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Valid Reservation Hold Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        _expire_reservation_for_late_payment_success(
+            reservation=reservation,
+            ticket_type=ticket_type,
+        )
+
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.ACTIVE,
+        )
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            2,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            1,
+        )
+        
