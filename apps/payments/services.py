@@ -321,6 +321,20 @@ def _is_paymob_failed_transaction(*, transaction_payload):
     )
 
 
+def _validate_paymob_webhook_amount(
+    *,
+    payment_attempt,
+    transaction_payload,
+):
+    if int(transaction_payload["amount_cents"]) != payment_attempt.amount_cents:
+        raise ValidationError(
+            {
+                "amount_cents":
+                    "Paymob webhook amount does not match the payment attempt."
+            }
+        )
+
+
 def process_paymob_transaction_webhook(*, payload):
     transaction_payload = _get_paymob_webhook_transaction(
         payload=payload,
@@ -340,6 +354,11 @@ def process_paymob_transaction_webhook(*, payload):
 
     payment_attempt = PaymentAttempt.objects.get(
         merchant_reference=merchant_reference,
+    )
+
+    _validate_paymob_webhook_amount(
+        payment_attempt=payment_attempt,
+        transaction_payload=transaction_payload,
     )
 
     if not _is_paymob_successful_transaction(

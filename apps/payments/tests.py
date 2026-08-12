@@ -2895,6 +2895,33 @@ class PaymobWebhookTests(APITestCase):
             ).exists()
         )
 
+    def test_process_paymob_transaction_webhook_rejects_amount_mismatch(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-amount-mismatch-reference",
+        )
+
+        payload = self._transaction_payload(
+            merchant_reference="webhook-amount-mismatch-reference",
+        )
+        payload["obj"]["amount_cents"] = 4000
+
+        with self.assertRaises(ValidationError):
+            process_paymob_transaction_webhook(
+                payload=payload,
+            )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.PENDING,
+        )
+        self.assertFalse(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
     def test_process_paymob_transaction_webhook_is_idempotent_for_failure(self):
         payment_attempt = self._create_pending_payment_attempt(
             merchant_reference="webhook-failed-idempotent-reference",
