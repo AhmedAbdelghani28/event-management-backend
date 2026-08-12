@@ -2677,6 +2677,7 @@ class StartPaymentApiTests(APITestCase):
         )
 
 
+@override_settings(PAYMOB_INTEGRATION_ID="123")
 class PaymobWebhookTests(APITestCase):
     def _create_pending_payment_attempt(
         self,
@@ -2904,6 +2905,34 @@ class PaymobWebhookTests(APITestCase):
             merchant_reference="webhook-amount-mismatch-reference",
         )
         payload["obj"]["amount_cents"] = 4000
+
+        with self.assertRaises(ValidationError):
+            process_paymob_transaction_webhook(
+                payload=payload,
+            )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.PENDING,
+        )
+        self.assertFalse(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
+    @override_settings(PAYMOB_INTEGRATION_ID="123")
+    def test_process_paymob_transaction_webhook_rejects_wrong_integration(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-integration-mismatch-reference",
+        )
+
+        payload = self._transaction_payload(
+            merchant_reference="webhook-integration-mismatch-reference",
+        )
+        payload["obj"]["integration_id"] = 999
 
         with self.assertRaises(ValidationError):
             process_paymob_transaction_webhook(

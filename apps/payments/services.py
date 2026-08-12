@@ -335,6 +335,23 @@ def _validate_paymob_webhook_amount(
         )
 
 
+def _validate_paymob_webhook_integration(*, transaction_payload):
+    webhook_integration_id = transaction_payload.get("integration_id")
+    configured_integration_id = settings.PAYMOB_INTEGRATION_ID
+
+    if (
+        not webhook_integration_id
+        or not configured_integration_id
+        or int(webhook_integration_id) != int(configured_integration_id)
+    ):
+        raise ValidationError(
+            {
+                "integration_id":
+                    "Paymob webhook integration does not match settings."
+            }
+        )
+
+
 def process_paymob_transaction_webhook(*, payload):
     transaction_payload = _get_paymob_webhook_transaction(
         payload=payload,
@@ -358,6 +375,9 @@ def process_paymob_transaction_webhook(*, payload):
 
     _validate_paymob_webhook_amount(
         payment_attempt=payment_attempt,
+        transaction_payload=transaction_payload,
+    )
+    _validate_paymob_webhook_integration(
         transaction_payload=transaction_payload,
     )
 
