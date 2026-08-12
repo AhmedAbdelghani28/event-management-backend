@@ -30,6 +30,7 @@ from .services import (
     _mark_payment_compensation_required,
     _payment_success_requires_compensation,
     _expire_reservation_for_late_payment_success,
+    build_paymob_payment_intention_data,
 )
 
 User = get_user_model()
@@ -2269,4 +2270,109 @@ class PaymobClientTests(TestCase):
             Order.objects.filter(
                 reservation=reservation,
             ).exists()
+        )
+
+
+class PaymobPaymentIntentionDataTests(TestCase):
+    @override_settings(
+        PAYMOB_CURRENCY="EGP",
+        PAYMOB_BILLING_COUNTRY="EG",
+        PAYMOB_DEFAULT_BILLING_PHONE_NUMBER="+201000000000",
+    )
+    def test_build_paymob_payment_intention_data_from_payment_attempt(self):
+        organizer = User.objects.create_user(
+            username="payloadorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="payloadcustomer",
+            email="payloadcustomer@example.com",
+            first_name="Payload",
+            last_name="Customer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Payload Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="payload-idempotency-key",
+            merchant_reference="payload-merchant-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        data = build_paymob_payment_intention_data(
+            payment_attempt=payment_attempt,
+        )
+
+        self.assertEqual(data["amount_cents"], 5000)
+        self.assertEqual(data["currency"], "EGP")
+        self.assertEqual(
+            data["merchant_reference"],
+            "payload-merchant-reference",
+        )
+
+        self.assertEqual(
+            data["billing_data"]["email"],
+            "payloadcustomer@example.com",
+        )
+        self.assertEqual(
+            data["billing_data"]["phone_number"],
+            "+201000000000",
+        )
+        self.assertEqual(
+            data["billing_data"]["country"],
+            "EG",
+        )
+
+        self.assertEqual(
+            data["customer"]["first_name"],
+            "Payload",
+        )
+
+        self.assertEqual(
+            data["items"],
+            [
+                {
+                    "name": "Payload Event - General Admission",
+                    "amount": 5000,
+                    "description": "2 ticket(s) for Payload Event",
+                    "quantity": 1,
+                }
+            ],
+        )
+
+        self.assertEqual(
+            data["extras"]["reservation_id"],
+            reservation.id,
+        )
+        self.assertEqual(
+            data["extras"]["payment_attempt_id"],
+            payment_attempt.id,
         )

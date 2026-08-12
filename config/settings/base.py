@@ -167,6 +167,21 @@ PAYMOB_HMAC_SECRET = env(
     "PAYMOB_HMAC_SECRET",
     default="",
 )
+
+PAYMOB_CURRENCY = env(
+    "PAYMOB_CURRENCY",
+    default="EGP",
+)
+
+PAYMOB_BILLING_COUNTRY = env(
+    "PAYMOB_BILLING_COUNTRY",
+    default="EG",
+)
+
+PAYMOB_DEFAULT_BILLING_PHONE_NUMBER = env(
+    "PAYMOB_DEFAULT_BILLING_PHONE_NUMBER",
+    default="NA",
+)
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 

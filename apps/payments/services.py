@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
@@ -105,6 +106,107 @@ def _get_existing_idempotent_payment_attempt(
 
 def _generate_merchant_reference():
     return f"pay_{uuid4().hex}"
+
+
+def _get_paymob_customer_email(*, customer):
+    email = (customer.email or "").strip()
+
+    if not email:
+        raise ValidationError(
+            {"customer": "Customer email is required for Paymob checkout."}
+        )
+
+    return email
+
+
+def _get_paymob_customer_name_parts(*, customer):
+    first_name = (customer.first_name or "").strip()
+    last_name = (customer.last_name or "").strip()
+
+    if not first_name:
+        first_name = customer.username
+
+    if not last_name:
+        last_name = "Customer"
+
+    return first_name, last_name
+
+
+def _build_paymob_billing_data(*, customer):
+    first_name, last_name = _get_paymob_customer_name_parts(
+        customer=customer,
+    )
+
+    return {
+        "first_name": first_name,
+        "last_name": last_name,
+        "email": _get_paymob_customer_email(customer=customer),
+        "phone_number": settings.PAYMOB_DEFAULT_BILLING_PHONE_NUMBER,
+        "apartment": "NA",
+        "floor": "NA",
+        "street": "NA",
+        "building": "NA",
+        "shipping_method": "NA",
+        "postal_code": "NA",
+        "city": "NA",
+        "country": settings.PAYMOB_BILLING_COUNTRY,
+        "state": "NA",
+    }
+
+
+def _build_paymob_customer(*, customer):
+    first_name, last_name = _get_paymob_customer_name_parts(
+        customer=customer,
+    )
+
+    return {
+        "first_name": first_name,
+        "last_name": last_name,
+        "email": _get_paymob_customer_email(customer=customer),
+    }
+
+
+def _build_paymob_items(*, payment_attempt):
+    reservation = payment_attempt.reservation
+    ticket_type = reservation.ticket_type
+    event = ticket_type.event
+
+    return [
+        {
+            "name": f"{event.title} - {ticket_type.name}",
+            "amount": payment_attempt.amount_cents,
+            "description": (
+                f"{reservation.quantity} ticket(s) for {event.title}"
+            ),
+            "quantity": 1,
+        }
+    ]
+
+
+def build_paymob_payment_intention_data(*, payment_attempt):
+    reservation = payment_attempt.reservation
+    ticket_type = reservation.ticket_type
+
+    return {
+        "amount_cents": payment_attempt.amount_cents,
+        "currency": settings.PAYMOB_CURRENCY,
+        "merchant_reference": payment_attempt.merchant_reference,
+        "billing_data": _build_paymob_billing_data(
+            customer=reservation.customer,
+        ),
+        "customer": _build_paymob_customer(
+            customer=reservation.customer,
+        ),
+        "items": _build_paymob_items(
+            payment_attempt=payment_attempt,
+        ),
+        "extras": {
+            "payment_attempt_id": payment_attempt.id,
+            "reservation_id": reservation.id,
+            "ticket_type_id": ticket_type.id,
+            "event_id": ticket_type.event_id,
+        },
+    }
 
 
 def start_payment_attempt(
@@ -518,4 +620,3 @@ def finalize_successful_payment(
         )
 
         return order
-
