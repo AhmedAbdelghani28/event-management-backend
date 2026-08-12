@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlencode
 
 import requests
 from django.conf import settings
@@ -118,3 +119,40 @@ class PaymobClient:
             client_secret=client_secret,
             raw_response=response_data,
         )
+
+
+def build_unified_checkout_url(
+    *,
+    client_secret,
+    public_key=None,
+    base_url=None,
+):
+    resolved_public_key = public_key or settings.PAYMOB_PUBLIC_KEY
+
+    if not resolved_public_key:
+        raise ImproperlyConfigured(
+            "PAYMOB_PUBLIC_KEY is required."
+        )
+
+    if not client_secret:
+        raise PaymobClientError(
+            "Paymob client_secret is required."
+        )
+
+    resolved_base_url = (
+        base_url
+        or getattr(
+            settings,
+            "PAYMOB_BASE_URL",
+            DEFAULT_PAYMOB_BASE_URL,
+        )
+    ).rstrip("/")
+
+    query_string = urlencode(
+        {
+            "publicKey": resolved_public_key,
+            "clientSecret": client_secret,
+        }
+    )
+
+    return f"{resolved_base_url}/unifiedcheckout/?{query_string}"

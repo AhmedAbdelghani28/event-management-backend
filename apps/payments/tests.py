@@ -18,6 +18,7 @@ from .providers.paymob import (
     PaymobClient,
     PaymobClientError,
     PaymobPaymentIntention,
+    build_unified_checkout_url,
 )
 
 from .services import (
@@ -2020,6 +2021,24 @@ class PaymentServiceTests(TestCase):
 
 class PaymobClientTests(TestCase):
     @override_settings(
+        PAYMOB_PUBLIC_KEY="paymob-public-key",
+        PAYMOB_BASE_URL="https://accept.paymob.com",
+    )
+    def test_build_unified_checkout_url(self):
+        checkout_url = build_unified_checkout_url(
+            client_secret="client-secret-123",
+        )
+
+        self.assertEqual(
+            checkout_url,
+            (
+                "https://accept.paymob.com/unifiedcheckout/"
+                "?publicKey=paymob-public-key"
+                "&clientSecret=client-secret-123"
+            ),
+        )
+
+    @override_settings(
         PAYMOB_SECRET_KEY="paymob-secret-key",
         PAYMOB_INTEGRATION_ID="12345",
     )
@@ -2550,6 +2569,8 @@ class CreatePaymobPaymentIntentionTests(TestCase):
 class StartPaymentApiTests(APITestCase):
     @override_settings(
         PAYMOB_SECRET_KEY="paymob-secret-key",
+        PAYMOB_PUBLIC_KEY="paymob-public-key",
+        PAYMOB_BASE_URL="https://accept.paymob.com",
         PAYMOB_INTEGRATION_ID="12345",
         PAYMOB_CURRENCY="EGP",
         PAYMOB_BILLING_COUNTRY="EG",
@@ -2624,6 +2645,14 @@ class StartPaymentApiTests(APITestCase):
         self.assertEqual(
             api_response.data["client_secret"],
             "api-client-secret",
+        )
+        self.assertEqual(
+            api_response.data["checkout_url"],
+            (
+                "https://accept.paymob.com/unifiedcheckout/"
+                "?publicKey=paymob-public-key"
+                "&clientSecret=api-client-secret"
+            ),
         )
 
         payment_attempt = PaymentAttempt.objects.get(

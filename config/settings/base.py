@@ -153,6 +153,11 @@ PAYMOB_SECRET_KEY = env(
     default="",
 )
 
+PAYMOB_BASE_URL = env(
+    "PAYMOB_BASE_URL",
+    default="https://accept.paymob.com",
+)
+
 PAYMOB_PUBLIC_KEY = env(
     "PAYMOB_PUBLIC_KEY",
     default="",

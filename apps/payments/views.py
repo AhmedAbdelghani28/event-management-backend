@@ -5,7 +5,10 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsCustomer
 from apps.reservations.models import Reservation
-from .providers.paymob import PaymobClientError
+from .providers.paymob import (
+    PaymobClientError,
+    build_unified_checkout_url,
+)
 from .services import (
     create_paymob_payment_intention,
     start_payment_attempt,
@@ -81,6 +84,9 @@ class StartPaymentView(APIView):
                 "merchant_reference": payment_attempt.merchant_reference,
                 "paymob_intention_id": intention.intention_id,
                 "client_secret": intention.client_secret,
+                "checkout_url": build_unified_checkout_url(
+                    client_secret=intention.client_secret,
+                ),
             },
             status=status.HTTP_201_CREATED,
         )
