@@ -11,7 +11,11 @@ from apps.reservations.models import Reservation
 from apps.orders.models import Order, Ticket
 from apps.reconciliation.models import Reconciliation
 from .models import PaymentAttempt
-from .providers.paymob import PaymobClient, PaymobClientError
+from .providers.paymob import (
+    PaymobClient,
+    PaymobClientError,
+    PaymobPaymentIntention,
+)
 
 from .services import (
     _calculate_payment_amount,
@@ -31,6 +35,7 @@ from .services import (
     _payment_success_requires_compensation,
     _expire_reservation_for_late_payment_success,
     build_paymob_payment_intention_data,
+    create_paymob_payment_intention,
 )
 
 User = get_user_model()
@@ -2375,4 +2380,94 @@ class PaymobPaymentIntentionDataTests(TestCase):
         self.assertEqual(
             data["extras"]["payment_attempt_id"],
             payment_attempt.id,
+        )
+
+
+class CreatePaymobPaymentIntentionTests(TestCase):
+    class FakePaymobClient:
+        def __init__(self):
+            self.received_data = None
+
+        def create_payment_intention(self, **data):
+            self.received_data = data
+            return PaymobPaymentIntention(
+                intention_id="paymob-intention-123",
+                client_secret="client-secret-123",
+                raw_response={
+                    "id": "paymob-intention-123",
+                    "client_secret": "client-secret-123",
+                },
+            )
+
+    @override_settings(
+        PAYMOB_CURRENCY="EGP",
+        PAYMOB_BILLING_COUNTRY="EG",
+        PAYMOB_DEFAULT_BILLING_PHONE_NUMBER="+201000000000",
+    )
+    def test_create_paymob_payment_intention_updates_attempt(self):
+        organizer = User.objects.create_user(
+            username="createintentionorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="createintentioncustomer",
+            email="createintention@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Create Intention Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="create-intention-key",
+            merchant_reference="create-intention-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        fake_client = self.FakePaymobClient()
+
+        intention = create_paymob_payment_intention(
+            payment_attempt=payment_attempt,
+            paymob_client=fake_client,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            intention.client_secret,
+            "client-secret-123",
+        )
+        self.assertEqual(
+            payment_attempt.paymob_intention_id,
+            "paymob-intention-123",
+        )
+        self.assertEqual(
+            fake_client.received_data["merchant_reference"],
+            "create-intention-reference",
         )

@@ -2,6 +2,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
+from .providers.paymob import PaymobClient
 from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
@@ -207,6 +208,49 @@ def build_paymob_payment_intention_data(*, payment_attempt):
             "event_id": ticket_type.event_id,
         },
     }
+
+
+def create_paymob_payment_intention(
+    *,
+    payment_attempt,
+    paymob_client=None,
+):
+    if payment_attempt.status != PaymentAttempt.Status.PENDING:
+        raise ValidationError(
+            {
+                "payment":
+                    "Only pending payment attempts can create Paymob intentions."
+            }
+        )
+
+    if payment_attempt.paymob_intention_id:
+        raise ValidationError(
+            {
+                "payment":
+                    "Paymob payment intention was already created."
+            }
+        )
+
+    intention_data = build_paymob_payment_intention_data(
+        payment_attempt=payment_attempt,
+    )
+
+    client = paymob_client or PaymobClient()
+
+    intention = client.create_payment_intention(
+        **intention_data,
+    )
+
+    if intention.intention_id:
+        payment_attempt.paymob_intention_id = intention.intention_id
+        payment_attempt.save(
+            update_fields=[
+                "paymob_intention_id",
+                "updated_at",
+            ]
+        )
+
+    return intention
 
 
 def start_payment_attempt(
