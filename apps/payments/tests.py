@@ -1916,4 +1916,174 @@ class PaymentServiceTests(TestCase):
             ticket_type.sold_quantity,
             1,
         )
-        
+
+    def test_finalize_successful_payment_requires_compensation_when_reservation_expired(self):
+        organizer = User.objects.create_user(
+            username="latefinalizeorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="latefinalizecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Late Success Finalization Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=2,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now - timedelta(minutes=1),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="late-finalize-key",
+            merchant_reference="late-finalize-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-late-success-tx",
+            provider_reference="late-success-ref",
+        )
+
+        payment_attempt.refresh_from_db()
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertIsNone(order)
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        self.assertEqual(
+            payment_attempt.compensation_status,
+            PaymentAttempt.CompensationStatus.REQUIRED,
+        )
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.EXPIRED,
+        )
+
+        self.assertEqual(
+            ticket_type.held_quantity,
+            0,
+        )
+
+        self.assertEqual(
+            ticket_type.sold_quantity,
+            1,
+        )
+
+        self.assertFalse(
+            Order.objects.filter(
+                reservation=reservation,
+            ).exists()
+        )
+
+    def test_finalize_successful_payment_requires_compensation_when_reservation_cancelled(self):
+        organizer = User.objects.create_user(
+            username="cancelledfinalizeorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="cancelledfinalizecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Cancelled Late Success Test",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=0,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CANCELLED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="cancelled-finalize-key",
+            merchant_reference="cancelled-finalize-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        order = finalize_successful_payment(
+            payment_attempt=payment_attempt,
+            paymob_transaction_id="paymob-cancelled-success-tx",
+            provider_reference="cancelled-success-ref",
+        )
+
+        payment_attempt.refresh_from_db()
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertIsNone(order)
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        self.assertEqual(
+            payment_attempt.compensation_status,
+            PaymentAttempt.CompensationStatus.REQUIRED,
+        )
+
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.CANCELLED,
+        )
+
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 1)
+
+        self.assertFalse(
+            Order.objects.filter(
+                reservation=reservation,
+            ).exists()
+        )
