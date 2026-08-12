@@ -1,8 +1,9 @@
 from datetime import timedelta
+from unittest.mock import Mock, patch
 from .services import _validate_payment_customer
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from apps.events.models import Event, TicketType
@@ -10,6 +11,7 @@ from apps.reservations.models import Reservation
 from apps.orders.models import Order, Ticket
 from apps.reconciliation.models import Reconciliation
 from .models import PaymentAttempt
+from .providers.paymob import PaymobClient, PaymobClientError
 
 from .services import (
     _calculate_payment_amount,
@@ -2005,6 +2007,100 @@ class PaymentServiceTests(TestCase):
                 reservation=reservation,
             ).exists()
         )
+
+
+class PaymobClientTests(TestCase):
+    @override_settings(
+        PAYMOB_SECRET_KEY="paymob-secret-key",
+        PAYMOB_INTEGRATION_ID="12345",
+    )
+    @patch("apps.payments.providers.paymob.requests.post")
+    def test_create_payment_intention_returns_client_secret(self, mock_post):
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "id": "intention-123",
+            "client_secret": "client-secret-123",
+        }
+        mock_post.return_value = response
+
+        intention = PaymobClient().create_payment_intention(
+            amount_cents=2500,
+            currency="EGP",
+            merchant_reference="pay_merchant_reference",
+            billing_data={
+                "first_name": "Test",
+                "last_name": "Customer",
+                "email": "customer@example.com",
+                "phone_number": "+201000000000",
+            },
+            customer={
+                "first_name": "Test",
+                "last_name": "Customer",
+                "email": "customer@example.com",
+            },
+            items=[
+                {
+                    "name": "General Admission",
+                    "amount": 2500,
+                    "description": "Event ticket",
+                    "quantity": 1,
+                }
+            ],
+            extras={
+                "reservation_id": "reservation-123",
+            },
+        )
+
+        self.assertEqual(
+            intention.intention_id,
+            "intention-123",
+        )
+        self.assertEqual(
+            intention.client_secret,
+            "client-secret-123",
+        )
+
+        mock_post.assert_called_once()
+        _, kwargs = mock_post.call_args
+
+        self.assertEqual(
+            kwargs["headers"]["Authorization"],
+            "Token paymob-secret-key",
+        )
+        self.assertEqual(
+            kwargs["json"]["payment_methods"],
+            [12345],
+        )
+        self.assertEqual(
+            kwargs["json"]["special_reference"],
+            "pay_merchant_reference",
+        )
+
+    @override_settings(
+        PAYMOB_SECRET_KEY="paymob-secret-key",
+        PAYMOB_INTEGRATION_ID="12345",
+    )
+    @patch("apps.payments.providers.paymob.requests.post")
+    def test_create_payment_intention_raises_for_paymob_error(
+        self,
+        mock_post,
+    ):
+        response = Mock()
+        response.ok = False
+        response.status_code = 401
+        response.text = "Unauthorized"
+        mock_post.return_value = response
+
+        with self.assertRaises(PaymobClientError):
+            PaymobClient().create_payment_intention(
+                amount_cents=2500,
+                currency="EGP",
+                merchant_reference="pay_merchant_reference",
+                billing_data={},
+                customer={},
+                items=[],
+            )
 
     def test_finalize_successful_payment_requires_compensation_when_reservation_cancelled(self):
         organizer = User.objects.create_user(
