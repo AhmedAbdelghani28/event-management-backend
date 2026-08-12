@@ -2468,6 +2468,77 @@ class CreatePaymobPaymentIntentionTests(TestCase):
             "paymob-intention-123",
         )
         self.assertEqual(
+            payment_attempt.paymob_client_secret,
+            "client-secret-123",
+        )
+        self.assertEqual(
             fake_client.received_data["merchant_reference"],
             "create-intention-reference",
         )
+
+    def test_create_paymob_payment_intention_reuses_existing_client_secret(
+        self,
+    ):
+        organizer = User.objects.create_user(
+            username="reuseintentionorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="reuseintentioncustomer",
+            email="reuseintention@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Reuse Intention Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="reuse-intention-key",
+            merchant_reference="reuse-intention-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+            paymob_intention_id="existing-intention-id",
+            paymob_client_secret="existing-client-secret",
+        )
+
+        fake_client = self.FakePaymobClient()
+
+        intention = create_paymob_payment_intention(
+            payment_attempt=payment_attempt,
+            paymob_client=fake_client,
+        )
+
+        self.assertEqual(
+            intention.intention_id,
+            "existing-intention-id",
+        )
+        self.assertEqual(
+            intention.client_secret,
+            "existing-client-secret",
+        )
+        self.assertIsNone(fake_client.received_data)

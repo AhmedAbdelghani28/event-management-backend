@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
-from .providers.paymob import PaymobClient
+from .providers.paymob import PaymobClient, PaymobPaymentIntention
 from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
@@ -223,6 +223,13 @@ def create_paymob_payment_intention(
             }
         )
 
+    if payment_attempt.paymob_client_secret:
+        return PaymobPaymentIntention(
+            intention_id=payment_attempt.paymob_intention_id,
+            client_secret=payment_attempt.paymob_client_secret,
+            raw_response={},
+        )
+
     if payment_attempt.paymob_intention_id:
         raise ValidationError(
             {
@@ -243,12 +250,15 @@ def create_paymob_payment_intention(
 
     if intention.intention_id:
         payment_attempt.paymob_intention_id = intention.intention_id
-        payment_attempt.save(
-            update_fields=[
-                "paymob_intention_id",
-                "updated_at",
-            ]
-        )
+
+    payment_attempt.paymob_client_secret = intention.client_secret
+    payment_attempt.save(
+        update_fields=[
+            "paymob_intention_id",
+            "paymob_client_secret",
+            "updated_at",
+        ]
+    )
 
     return intention
 

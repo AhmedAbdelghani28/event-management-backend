@@ -43,6 +43,11 @@ class PaymentAttempt(models.Model):
         blank=True,
     )
 
+    paymob_client_secret = models.CharField(
+        max_length=255,
+        blank=True,
+    )
+
     paymob_transaction_id = models.CharField(
         max_length=255,
         null=True,
