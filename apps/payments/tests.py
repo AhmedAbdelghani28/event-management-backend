@@ -2895,6 +2895,37 @@ class PaymobWebhookTests(APITestCase):
             ).exists()
         )
 
+    def test_process_paymob_transaction_webhook_is_idempotent_for_failure(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-failed-idempotent-reference",
+        )
+
+        payload = self._transaction_payload(
+            merchant_reference="webhook-failed-idempotent-reference",
+            success=False,
+        )
+
+        first_result = process_paymob_transaction_webhook(
+            payload=payload,
+        )
+        second_result = process_paymob_transaction_webhook(
+            payload=payload,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertTrue(first_result["processed"])
+        self.assertTrue(second_result["processed"])
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.FAILED,
+        )
+        self.assertFalse(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).exists()
+        )
+
     @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
     def test_paymob_webhook_accepts_valid_hmac(self):
         payment_attempt = self._create_pending_payment_attempt(
