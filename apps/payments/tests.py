@@ -26,6 +26,7 @@ from .services import (
     _mark_payment_attempt_successful,
     finalize_successful_payment,
     _mark_payment_compensation_required,
+    _payment_success_requires_compensation,
 )
 
 User = get_user_model()
@@ -1667,3 +1668,67 @@ class PaymentServiceTests(TestCase):
             _mark_payment_compensation_required(
                 payment_attempt=payment_attempt,
             )
+
+    def test_active_unexpired_reservation_does_not_require_compensation(self):
+        reservation = Reservation(
+            status=Reservation.Status.ACTIVE,
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+
+        requires_compensation = (
+            _payment_success_requires_compensation(
+                reservation=reservation,
+            )
+        )
+
+        self.assertFalse(
+            requires_compensation
+        )
+
+    def test_cancelled_reservation_requires_compensation(self):
+        reservation = Reservation(
+            status=Reservation.Status.CANCELLED,
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+
+        requires_compensation = (
+            _payment_success_requires_compensation(
+                reservation=reservation,
+            )
+        )
+
+        self.assertTrue(
+            requires_compensation
+        )
+
+    def test_expired_reservation_requires_compensation(self):
+        reservation = Reservation(
+            status=Reservation.Status.EXPIRED,
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        requires_compensation = (
+            _payment_success_requires_compensation(
+                reservation=reservation,
+            )
+        )
+
+        self.assertTrue(
+            requires_compensation
+        )
+
+    def test_active_but_expired_reservation_requires_compensation(self):
+        reservation = Reservation(
+            status=Reservation.Status.ACTIVE,
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        requires_compensation = (
+            _payment_success_requires_compensation(
+                reservation=reservation,
+            )
+        )
+
+        self.assertTrue(
+            requires_compensation
+        )

@@ -390,3 +390,23 @@ def _mark_payment_compensation_required(
             "updated_at",
         ]
     )
+def _payment_success_requires_compensation(
+    *,
+    reservation,
+):
+    if reservation.status in (
+        Reservation.Status.CANCELLED,
+        Reservation.Status.EXPIRED,
+    ):
+        return True
+
+    if (
+        reservation.status == Reservation.Status.ACTIVE
+        and reservation.expires_at <= timezone.now()
+    ):
+        return True
+
+    return False
+
+
+
