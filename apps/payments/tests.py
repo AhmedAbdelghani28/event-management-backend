@@ -1,3 +1,5 @@
+import hashlib
+import hmac as hmac_lib
 from datetime import timedelta
 from unittest.mock import Mock, patch
 from .services import _validate_payment_customer
@@ -19,6 +21,7 @@ from .providers.paymob import (
     PaymobClientError,
     PaymobPaymentIntention,
     build_unified_checkout_url,
+    compute_transaction_hmac,
 )
 
 from .services import (
@@ -2670,4 +2673,107 @@ class StartPaymentApiTests(APITestCase):
         self.assertEqual(
             payment_attempt.paymob_client_secret,
             "api-client-secret",
+        )
+
+
+class PaymobWebhookTests(APITestCase):
+    def _transaction_payload(self):
+        return {
+            "type": "TRANSACTION",
+            "obj": {
+                "amount_cents": 5000,
+                "created_at": "2026-08-12T10:00:00.000000",
+                "currency": "EGP",
+                "error_occured": False,
+                "has_parent_transaction": False,
+                "id": 12345,
+                "integration_id": 123,
+                "is_3d_secure": True,
+                "is_auth": False,
+                "is_capture": False,
+                "is_refunded": False,
+                "is_standalone_payment": True,
+                "is_voided": False,
+                "order": {
+                    "id": 98765,
+                },
+                "owner": 111,
+                "pending": False,
+                "source_data": {
+                    "pan": "2346",
+                    "sub_type": "MasterCard",
+                    "type": "card",
+                },
+                "success": True,
+            },
+        }
+
+    def test_compute_transaction_hmac_uses_documented_field_order(self):
+        payload = self._transaction_payload()
+
+        concatenated_values = (
+            "5000"
+            "2026-08-12T10:00:00.000000"
+            "EGP"
+            "false"
+            "false"
+            "12345"
+            "123"
+            "true"
+            "false"
+            "false"
+            "false"
+            "true"
+            "false"
+            "98765"
+            "111"
+            "false"
+            "2346"
+            "MasterCard"
+            "card"
+            "true"
+        )
+        expected_hmac = hmac_lib.new(
+            b"paymob-hmac-secret",
+            concatenated_values.encode(),
+            hashlib.sha512,
+        ).hexdigest()
+
+        self.assertEqual(
+            compute_transaction_hmac(
+                payload=payload,
+                hmac_secret="paymob-hmac-secret",
+            ),
+            expected_hmac,
+        )
+
+    @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
+    def test_paymob_webhook_accepts_valid_hmac(self):
+        payload = self._transaction_payload()
+        valid_hmac = compute_transaction_hmac(
+            payload=payload,
+        )
+
+        response = self.client.post(
+            f"{reverse('paymob_webhook')}?hmac={valid_hmac}",
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_202_ACCEPTED,
+        )
+
+    @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
+    def test_paymob_webhook_rejects_invalid_hmac(self):
+        response = self.client.post(
+            f"{reverse('paymob_webhook')}?hmac=invalid",
+            self._transaction_payload(),
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
         )

@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -8,6 +9,7 @@ from apps.reservations.models import Reservation
 from .providers.paymob import (
     PaymobClientError,
     build_unified_checkout_url,
+    verify_transaction_hmac,
 )
 from .services import (
     create_paymob_payment_intention,
@@ -89,4 +91,25 @@ class StartPaymentView(APIView):
                 ),
             },
             status=status.HTTP_201_CREATED,
+        )
+
+
+class PaymobWebhookView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        received_hmac = request.query_params.get("hmac", "")
+
+        if not verify_transaction_hmac(
+            payload=request.data,
+            received_hmac=received_hmac,
+        ):
+            return Response(
+                {"detail": "Invalid Paymob HMAC."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {"detail": "Paymob webhook verified."},
+            status=status.HTTP_202_ACCEPTED,
         )

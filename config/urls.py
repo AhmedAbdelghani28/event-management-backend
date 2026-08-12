@@ -1,5 +1,8 @@
 from apps.accounts.views import MeView
-from apps.payments.views import StartPaymentView
+from apps.payments.views import (
+    PaymobWebhookView,
+    StartPaymentView,
+)
 from django.contrib import admin
 from django.urls import path
 from rest_framework_simplejwt.views import (
@@ -29,5 +32,10 @@ urlpatterns = [
         "api/payments/start/",
         StartPaymentView.as_view(),
         name="payment_start",
+    ),
+    path(
+        "api/payments/paymob/webhook/",
+        PaymobWebhookView.as_view(),
+        name="paymob_webhook",
     ),
 ]

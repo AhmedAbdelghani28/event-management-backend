@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -9,6 +11,28 @@ from django.core.exceptions import ImproperlyConfigured
 
 DEFAULT_PAYMOB_BASE_URL = "https://accept.paymob.com"
 DEFAULT_PAYMOB_TIMEOUT_SECONDS = 10
+PAYMOB_TRANSACTION_HMAC_FIELD_PATHS = (
+    ("amount_cents",),
+    ("created_at",),
+    ("currency",),
+    ("error_occured",),
+    ("has_parent_transaction",),
+    ("id",),
+    ("integration_id",),
+    ("is_3d_secure",),
+    ("is_auth",),
+    ("is_capture",),
+    ("is_refunded",),
+    ("is_standalone_payment",),
+    ("is_voided",),
+    ("order", "id"),
+    ("owner",),
+    ("pending",),
+    ("source_data", "pan"),
+    ("source_data", "sub_type"),
+    ("source_data", "type"),
+    ("success",),
+)
 
 
 class PaymobClientError(Exception):
@@ -156,3 +180,76 @@ def build_unified_checkout_url(
     )
 
     return f"{resolved_base_url}/unifiedcheckout/?{query_string}"
+
+
+def _get_nested_value(data, path):
+    value = data
+
+    for key in path:
+        if not isinstance(value, dict):
+            return ""
+
+        value = value.get(key, "")
+
+    return value
+
+
+def _format_hmac_value(value):
+    if value is None:
+        return ""
+
+    if isinstance(value, bool):
+        return str(value).lower()
+
+    return str(value)
+
+
+def compute_transaction_hmac(
+    *,
+    payload,
+    hmac_secret=None,
+):
+    secret = hmac_secret or settings.PAYMOB_HMAC_SECRET
+
+    if not secret:
+        raise ImproperlyConfigured(
+            "PAYMOB_HMAC_SECRET is required."
+        )
+
+    transaction = payload.get("obj", payload)
+
+    concatenated_values = "".join(
+        _format_hmac_value(
+            _get_nested_value(
+                transaction,
+                field_path,
+            )
+        )
+        for field_path in PAYMOB_TRANSACTION_HMAC_FIELD_PATHS
+    )
+
+    return hmac.new(
+        secret.encode(),
+        concatenated_values.encode(),
+        hashlib.sha512,
+    ).hexdigest()
+
+
+def verify_transaction_hmac(
+    *,
+    payload,
+    received_hmac,
+    hmac_secret=None,
+):
+    if not received_hmac:
+        return False
+
+    computed_hmac = compute_transaction_hmac(
+        payload=payload,
+        hmac_secret=hmac_secret,
+    )
+
+    return hmac.compare_digest(
+        computed_hmac,
+        received_hmac,
+    )
