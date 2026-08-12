@@ -3014,6 +3014,52 @@ class PaymobWebhookTests(APITestCase):
         )
 
     @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
+    def test_paymob_webhook_is_idempotent_for_duplicate_success(self):
+        payment_attempt = self._create_pending_payment_attempt(
+            merchant_reference="webhook-api-idempotent-reference",
+        )
+        payload = self._transaction_payload(
+            merchant_reference="webhook-api-idempotent-reference",
+        )
+        valid_hmac = compute_transaction_hmac(
+            payload=payload,
+        )
+        webhook_url = f"{reverse('paymob_webhook')}?hmac={valid_hmac}"
+
+        first_response = self.client.post(
+            webhook_url,
+            payload,
+            format="json",
+        )
+        second_response = self.client.post(
+            webhook_url,
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(
+            first_response.status_code,
+            status.HTTP_202_ACCEPTED,
+        )
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_202_ACCEPTED,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+        self.assertEqual(
+            Order.objects.filter(
+                payment_attempt=payment_attempt,
+            ).count(),
+            1,
+        )
+
+    @override_settings(PAYMOB_HMAC_SECRET="paymob-hmac-secret")
     def test_paymob_webhook_rejects_invalid_hmac(self):
         response = self.client.post(
             f"{reverse('paymob_webhook')}?hmac=invalid",
