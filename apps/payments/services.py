@@ -687,6 +687,29 @@ def finalize_successful_payment(
         )
 
         return order
+
+
+def simulate_successful_paymob_payment(*, payment_attempt):
+    if not settings.PAYMOB_SIMULATION_MODE:
+        raise ValidationError(
+            {"payment": "Paymob simulation mode is disabled."}
+        )
+
+    if not payment_attempt.paymob_client_secret:
+        raise ValidationError(
+            {
+                "payment":
+                    "Create a simulated Paymob checkout before simulating success."
+            }
+        )
+
+    return finalize_successful_payment(
+        payment_attempt=payment_attempt,
+        paymob_transaction_id=(
+            f"simulated-txn-{payment_attempt.merchant_reference}"
+        ),
+        provider_reference="simulated-paymob-success",
+    )
 def _mark_payment_compensation_required(
     *,
     payment_attempt,

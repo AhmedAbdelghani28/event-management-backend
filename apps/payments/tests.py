@@ -38,6 +38,7 @@ from .services import (
     _confirm_reservation_inventory,
     _mark_payment_attempt_successful,
     finalize_successful_payment,
+    simulate_successful_paymob_payment,
     _mark_payment_compensation_required,
     _payment_success_requires_compensation,
     _expire_reservation_for_late_payment_success,
@@ -1450,6 +1451,138 @@ class PaymentServiceTests(TestCase):
                 status=Reconciliation.Status.NOT_RECONCILED,
             ).exists()
         )
+
+    @override_settings(PAYMOB_SIMULATION_MODE=True)
+    def test_simulate_successful_paymob_payment_confirms_purchase(self):
+        organizer = User.objects.create_user(
+            username="simulatesuccessorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="simulatesuccesscustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Simulated Success Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="simulate-success-key",
+            merchant_reference="simulate-success-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+            paymob_intention_id="simulated-simulate-success-reference",
+            paymob_client_secret=(
+                "simulated_client_secret_simulate-success-reference"
+            ),
+        )
+
+        order = simulate_successful_paymob_payment(
+            payment_attempt=payment_attempt,
+        )
+
+        payment_attempt.refresh_from_db()
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            payment_attempt.status,
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+        self.assertEqual(
+            payment_attempt.paymob_transaction_id,
+            "simulated-txn-simulate-success-reference",
+        )
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.CONFIRMED,
+        )
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 1)
+        self.assertEqual(
+            Ticket.objects.filter(order=order).count(),
+            1,
+        )
+
+    @override_settings(PAYMOB_SIMULATION_MODE=False)
+    def test_simulate_successful_paymob_payment_requires_simulation_mode(self):
+        organizer = User.objects.create_user(
+            username="simulationdisableorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="simulationdisablecustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Simulation Disabled Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=10,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="simulation-disabled-key",
+            merchant_reference="simulation-disabled-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+            paymob_intention_id="simulated-simulation-disabled-reference",
+            paymob_client_secret=(
+                "simulated_client_secret_simulation-disabled-reference"
+            ),
+        )
+
+        with self.assertRaises(ValidationError):
+            simulate_successful_paymob_payment(
+                payment_attempt=payment_attempt,
+            )
 
     def test_finalize_successful_payment_is_idempotent_for_same_transaction(self):
         organizer = User.objects.create_user(
