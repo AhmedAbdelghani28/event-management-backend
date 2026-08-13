@@ -10,6 +10,9 @@ from django.core.exceptions import ImproperlyConfigured
 
 
 DEFAULT_PAYMOB_BASE_URL = "https://accept.paymob.com"
+DEFAULT_PAYMOB_SIMULATION_CHECKOUT_URL = (
+    "http://localhost:8000/payments/simulated-checkout/"
+)
 DEFAULT_PAYMOB_TIMEOUT_SECONDS = 10
 PAYMOB_TRANSACTION_HMAC_FIELD_PATHS = (
     ("amount_cents",),
@@ -145,22 +148,69 @@ class PaymobClient:
         )
 
 
+class SimulatedPaymobClient:
+    def create_payment_intention(
+        self,
+        *,
+        amount_cents,
+        currency,
+        merchant_reference,
+        billing_data,
+        customer,
+        items,
+        extras=None,
+    ):
+        intention_id = f"simulated-{merchant_reference}"
+        client_secret = f"simulated_client_secret_{merchant_reference}"
+
+        return PaymobPaymentIntention(
+            intention_id=intention_id,
+            client_secret=client_secret,
+            raw_response={
+                "id": intention_id,
+                "client_secret": client_secret,
+                "amount": amount_cents,
+                "currency": currency,
+                "special_reference": merchant_reference,
+                "billing_data": billing_data,
+                "customer": customer,
+                "items": items,
+                "extras": extras or {},
+                "simulated": True,
+            },
+        )
+
+
 def build_unified_checkout_url(
     *,
     client_secret,
     public_key=None,
     base_url=None,
 ):
+    if not client_secret:
+        raise PaymobClientError(
+            "Paymob client_secret is required."
+        )
+
+    if settings.PAYMOB_SIMULATION_MODE:
+        simulation_checkout_url = getattr(
+            settings,
+            "PAYMOB_SIMULATION_CHECKOUT_URL",
+            DEFAULT_PAYMOB_SIMULATION_CHECKOUT_URL,
+        ).rstrip("/")
+        query_string = urlencode(
+            {
+                "clientSecret": client_secret,
+                "simulated": "true",
+            }
+        )
+        return f"{simulation_checkout_url}/?{query_string}"
+
     resolved_public_key = public_key or settings.PAYMOB_PUBLIC_KEY
 
     if not resolved_public_key:
         raise ImproperlyConfigured(
             "PAYMOB_PUBLIC_KEY is required."
-        )
-
-    if not client_secret:
-        raise PaymobClientError(
-            "Paymob client_secret is required."
         )
 
     resolved_base_url = (

@@ -173,6 +173,11 @@ PAYMOB_HMAC_SECRET = env(
     default="",
 )
 
+PAYMOB_SIMULATION_MODE = env.bool(
+    "PAYMOB_SIMULATION_MODE",
+    default=False,
+)
+
 PAYMOB_CURRENCY = env(
     "PAYMOB_CURRENCY",
     default="EGP",

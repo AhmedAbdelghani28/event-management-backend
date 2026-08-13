@@ -2,7 +2,11 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from .models import PaymentAttempt
-from .providers.paymob import PaymobClient, PaymobPaymentIntention
+from .providers.paymob import (
+    PaymobClient,
+    PaymobPaymentIntention,
+    SimulatedPaymobClient,
+)
 from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
@@ -242,7 +246,12 @@ def create_paymob_payment_intention(
         payment_attempt=payment_attempt,
     )
 
-    client = paymob_client or PaymobClient()
+    if paymob_client:
+        client = paymob_client
+    elif settings.PAYMOB_SIMULATION_MODE:
+        client = SimulatedPaymobClient()
+    else:
+        client = PaymobClient()
 
     intention = client.create_payment_intention(
         **intention_data,

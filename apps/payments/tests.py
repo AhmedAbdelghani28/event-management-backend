@@ -2027,6 +2027,7 @@ class PaymobClientTests(TestCase):
     @override_settings(
         PAYMOB_PUBLIC_KEY="paymob-public-key",
         PAYMOB_BASE_URL="https://accept.paymob.com",
+        PAYMOB_SIMULATION_MODE=False,
     )
     def test_build_unified_checkout_url(self):
         checkout_url = build_unified_checkout_url(
@@ -2039,6 +2040,21 @@ class PaymobClientTests(TestCase):
                 "https://accept.paymob.com/unifiedcheckout/"
                 "?publicKey=paymob-public-key"
                 "&clientSecret=client-secret-123"
+            ),
+        )
+
+    @override_settings(PAYMOB_SIMULATION_MODE=True)
+    def test_build_unified_checkout_url_uses_simulation_mode(self):
+        checkout_url = build_unified_checkout_url(
+            client_secret="client-secret-123",
+        )
+
+        self.assertEqual(
+            checkout_url,
+            (
+                "http://localhost:8000/payments/simulated-checkout/"
+                "?clientSecret=client-secret-123"
+                "&simulated=true"
             ),
         )
 
@@ -2502,6 +2518,86 @@ class CreatePaymobPaymentIntentionTests(TestCase):
             "create-intention-reference",
         )
 
+    @override_settings(
+        PAYMOB_SIMULATION_MODE=True,
+        PAYMOB_CURRENCY="EGP",
+        PAYMOB_BILLING_COUNTRY="EG",
+        PAYMOB_DEFAULT_BILLING_PHONE_NUMBER="+201000000000",
+    )
+    @patch("apps.payments.services.PaymobClient")
+    def test_create_paymob_payment_intention_uses_simulation_mode(
+        self,
+        mock_paymob_client,
+    ):
+        organizer = User.objects.create_user(
+            username="simulatedintentionorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="simulatedintentioncustomer",
+            email="simulatedintention@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Simulated Intention Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="simulated-intention-key",
+            merchant_reference="simulated-intention-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+        )
+
+        intention = create_paymob_payment_intention(
+            payment_attempt=payment_attempt,
+        )
+
+        payment_attempt.refresh_from_db()
+
+        mock_paymob_client.assert_not_called()
+        self.assertEqual(
+            intention.intention_id,
+            "simulated-simulated-intention-reference",
+        )
+        self.assertEqual(
+            intention.client_secret,
+            "simulated_client_secret_simulated-intention-reference",
+        )
+        self.assertEqual(
+            payment_attempt.paymob_intention_id,
+            intention.intention_id,
+        )
+        self.assertEqual(
+            payment_attempt.paymob_client_secret,
+            intention.client_secret,
+        )
+
     def test_create_paymob_payment_intention_reuses_existing_client_secret(
         self,
     ):
@@ -2576,6 +2672,7 @@ class StartPaymentApiTests(APITestCase):
         PAYMOB_PUBLIC_KEY="paymob-public-key",
         PAYMOB_BASE_URL="https://accept.paymob.com",
         PAYMOB_INTEGRATION_ID="12345",
+        PAYMOB_SIMULATION_MODE=False,
         PAYMOB_CURRENCY="EGP",
         PAYMOB_BILLING_COUNTRY="EG",
         PAYMOB_DEFAULT_BILLING_PHONE_NUMBER="+201000000000",
