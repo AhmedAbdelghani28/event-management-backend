@@ -1,7 +1,50 @@
 from uuid import uuid4
 from django.conf import settings
+from django.db.models import Count, Sum
 from .models import Order, Ticket
 from apps.reconciliation.models import Reconciliation
+
+
+def _money_sum(value):
+    return value or 0
+
+
+def get_organizer_order_summary(*, organizer):
+    organizer_orders = Order.objects.filter(
+        reservation__ticket_type__event__organizer=organizer,
+    )
+
+    summary = (
+        organizer_orders
+        .aggregate(
+            order_count=Count("id"),
+            gross_amount_cents=Sum("gross_amount_cents"),
+            platform_fee_cents=Sum("platform_fee_cents"),
+            organizer_net_cents=Sum("organizer_net_cents"),
+        )
+    )
+
+    ticket_count = (
+        Ticket.objects
+        .filter(order__in=organizer_orders)
+        .count()
+    )
+
+    return {
+        "order_count": summary["order_count"],
+        "ticket_count": ticket_count,
+        "gross_amount_cents": _money_sum(
+            summary["gross_amount_cents"],
+        ),
+        "platform_fee_cents": _money_sum(
+            summary["platform_fee_cents"],
+        ),
+        "organizer_net_cents": _money_sum(
+            summary["organizer_net_cents"],
+        ),
+    }
+
+
 def calculate_order_amounts(
     *,
     gross_amount_cents,
