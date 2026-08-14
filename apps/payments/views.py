@@ -15,6 +15,7 @@ from .providers.paymob import (
 from .services import (
     create_paymob_payment_intention,
     process_paymob_transaction_webhook,
+    simulate_successful_paymob_payment,
     start_payment_attempt,
 )
 
@@ -93,6 +94,61 @@ class StartPaymentView(APIView):
                 ),
             },
             status=status.HTTP_201_CREATED,
+        )
+
+
+class SimulateSuccessfulPaymentView(APIView):
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        payment_attempt_id = request.data.get("payment_attempt_id")
+
+        if not payment_attempt_id:
+            return Response(
+                {"payment_attempt_id": "Payment attempt ID is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            payment_attempt = (
+                PaymentAttempt.objects
+                .select_related("reservation")
+                .get(pk=payment_attempt_id)
+            )
+
+            if payment_attempt.reservation.customer_id != request.user.id:
+                return Response(
+                    {
+                        "payment":
+                            "You cannot simulate another customer's payment."
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            order = simulate_successful_paymob_payment(
+                payment_attempt=payment_attempt,
+            )
+        except PaymentAttempt.DoesNotExist:
+            return Response(
+                {"payment_attempt_id": "Payment attempt was not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except DjangoValidationError as error:
+            return Response(
+                _validation_error_detail(error),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payment_attempt.refresh_from_db()
+
+        return Response(
+            {
+                "payment_attempt_id": payment_attempt.id,
+                "payment_status": payment_attempt.status,
+                "compensation_status": payment_attempt.compensation_status,
+                "order_id": order.id if order else None,
+            },
+            status=status.HTTP_200_OK,
         )
 
 

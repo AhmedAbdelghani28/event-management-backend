@@ -1,6 +1,7 @@
 from apps.accounts.views import MeView
 from apps.payments.views import (
     PaymobWebhookView,
+    SimulateSuccessfulPaymentView,
     StartPaymentView,
 )
 from django.contrib import admin
@@ -32,6 +33,11 @@ urlpatterns = [
         "api/payments/start/",
         StartPaymentView.as_view(),
         name="payment_start",
+    ),
+    path(
+        "api/payments/simulate-success/",
+        SimulateSuccessfulPaymentView.as_view(),
+        name="payment_simulate_success",
     ),
     path(
         "api/payments/paymob/webhook/",

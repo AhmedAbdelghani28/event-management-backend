@@ -2907,6 +2907,92 @@ class StartPaymentApiTests(APITestCase):
         )
 
 
+class SimulateSuccessfulPaymentApiTests(APITestCase):
+    @override_settings(PAYMOB_SIMULATION_MODE=True)
+    def test_customer_can_simulate_successful_payment(self):
+        organizer = User.objects.create_user(
+            username="apisimulatesuccessorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apisimulatesuccesscustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API Simulated Success Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-simulate-success-key",
+            merchant_reference="api-simulate-success-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.PENDING,
+            paymob_intention_id="simulated-api-simulate-success-reference",
+            paymob_client_secret=(
+                "simulated_client_secret_api-simulate-success-reference"
+            ),
+        )
+
+        self.client.force_authenticate(user=customer)
+
+        api_response = self.client.post(
+            reverse("payment_simulate_success"),
+            {
+                "payment_attempt_id": payment_attempt.id,
+            },
+            format="json",
+        )
+
+        payment_attempt.refresh_from_db()
+        reservation.refresh_from_db()
+        ticket_type.refresh_from_db()
+
+        self.assertEqual(
+            api_response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            api_response.data["payment_status"],
+            PaymentAttempt.Status.SUCCESSFUL,
+        )
+        self.assertEqual(
+            api_response.data["compensation_status"],
+            PaymentAttempt.CompensationStatus.NONE,
+        )
+        self.assertIsNotNone(api_response.data["order_id"])
+        self.assertEqual(
+            reservation.status,
+            Reservation.Status.CONFIRMED,
+        )
+        self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertEqual(ticket_type.sold_quantity, 1)
+
+
 @override_settings(PAYMOB_INTEGRATION_ID="123")
 class PaymobWebhookTests(APITestCase):
     def _create_pending_payment_attempt(
