@@ -1,6 +1,7 @@
 from apps.accounts.views import MeView
 from apps.payments.views import (
     PaymobWebhookView,
+    PaymentStatusView,
     SimulateSuccessfulPaymentView,
     StartPaymentView,
 )
@@ -38,6 +39,11 @@ urlpatterns = [
         "api/payments/simulate-success/",
         SimulateSuccessfulPaymentView.as_view(),
         name="payment_simulate_success",
+    ),
+    path(
+        "api/payments/status/<int:payment_attempt_id>/",
+        PaymentStatusView.as_view(),
+        name="payment_status",
     ),
     path(
         "api/payments/paymob/webhook/",

@@ -152,6 +152,67 @@ class SimulateSuccessfulPaymentView(APIView):
         )
 
 
+class PaymentStatusView(APIView):
+    permission_classes = [IsCustomer]
+
+    def get(self, request, payment_attempt_id):
+        try:
+            payment_attempt = (
+                PaymentAttempt.objects
+                .select_related("reservation", "order")
+                .prefetch_related("order__tickets")
+                .get(pk=payment_attempt_id)
+            )
+        except PaymentAttempt.DoesNotExist:
+            return Response(
+                {"payment_attempt_id": "Payment attempt was not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if payment_attempt.reservation.customer_id != request.user.id:
+            return Response(
+                {
+                    "payment":
+                        "You cannot view another customer's payment."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        order = getattr(payment_attempt, "order", None)
+        order_data = None
+
+        if order:
+            tickets = order.tickets.all()
+            order_data = {
+                "id": order.id,
+                "status": order.status,
+                "gross_amount_cents": order.gross_amount_cents,
+                "platform_fee_cents": order.platform_fee_cents,
+                "organizer_net_cents": order.organizer_net_cents,
+                "ticket_count": len(tickets),
+                "tickets": [
+                    {
+                        "id": ticket.id,
+                        "code": ticket.code,
+                        "status": ticket.status,
+                    }
+                    for ticket in tickets
+                ],
+            }
+
+        return Response(
+            {
+                "payment_attempt_id": payment_attempt.id,
+                "payment_status": payment_attempt.status,
+                "compensation_status": payment_attempt.compensation_status,
+                "merchant_reference": payment_attempt.merchant_reference,
+                "paymob_intention_id": payment_attempt.paymob_intention_id,
+                "order": order_data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class PaymobWebhookView(APIView):
     permission_classes = [AllowAny]
 
