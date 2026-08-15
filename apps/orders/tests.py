@@ -646,6 +646,101 @@ class OrderServiceTests(TestCase):
         self.assertEqual(summary["ticket_count"], 1)
         self.assertEqual(summary["gross_amount_cents"], 2500)
 
+    def test_get_organizer_order_summary_filters_by_event_id(self):
+        organizer = User.objects.create_user(
+            username="summaryeventfilterorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="summaryeventfiltercustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Filtered Summary Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        other_event = Event.objects.create(
+            organizer=organizer,
+            title="Other Filtered Summary Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=1,
+        )
+
+        other_ticket_type = TicketType.objects.create(
+            event=other_event,
+            name="VIP",
+            price_cents=5000,
+            total_quantity=100,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        other_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=other_ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="summary-event-filter-payment-key",
+            merchant_reference="summary-event-filter-payment-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        other_payment_attempt = PaymentAttempt.objects.create(
+            reservation=other_reservation,
+            idempotency_key="other-summary-event-filter-payment-key",
+            merchant_reference="other-summary-event-filter-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+        _create_order_for_successful_payment(
+            reservation=other_reservation,
+            payment_attempt=other_payment_attempt,
+        )
+
+        summary = get_organizer_order_summary(
+            organizer=organizer,
+            event_id=event.id,
+        )
+
+        self.assertEqual(summary["order_count"], 1)
+        self.assertEqual(summary["ticket_count"], 1)
+        self.assertEqual(summary["gross_amount_cents"], 2500)
+
     def test_get_organizer_order_details_scopes_to_organizer(self):
         organizer = User.objects.create_user(
             username="detailsorganizer",

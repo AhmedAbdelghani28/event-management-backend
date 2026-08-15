@@ -14,6 +14,7 @@ def _get_organizer_orders(
     organizer,
     created_at_from=None,
     created_at_to=None,
+    event_id=None,
 ):
     orders = Order.objects.filter(
         reservation__ticket_type__event__organizer=organizer,
@@ -25,6 +26,11 @@ def _get_organizer_orders(
     if created_at_to:
         orders = orders.filter(created_at__lte=created_at_to)
 
+    if event_id:
+        orders = orders.filter(
+            reservation__ticket_type__event_id=event_id,
+        )
+
     return orders
 
 
@@ -33,11 +39,13 @@ def get_organizer_order_summary(
     organizer,
     created_at_from=None,
     created_at_to=None,
+    event_id=None,
 ):
     organizer_orders = _get_organizer_orders(
         organizer=organizer,
         created_at_from=created_at_from,
         created_at_to=created_at_to,
+        event_id=event_id,
     )
 
     summary = (
@@ -76,12 +84,14 @@ def get_organizer_order_details(
     organizer,
     created_at_from=None,
     created_at_to=None,
+    event_id=None,
 ):
     orders = (
         _get_organizer_orders(
             organizer=organizer,
             created_at_from=created_at_from,
             created_at_to=created_at_to,
+            event_id=event_id,
         )
         .select_related(
             "reservation__customer",
