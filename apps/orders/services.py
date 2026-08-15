@@ -45,6 +45,46 @@ def get_organizer_order_summary(*, organizer):
     }
 
 
+def get_organizer_order_details(*, organizer):
+    orders = (
+        Order.objects
+        .filter(
+            reservation__ticket_type__event__organizer=organizer,
+        )
+        .select_related(
+            "reservation__customer",
+            "reservation__ticket_type",
+            "reservation__ticket_type__event",
+            "payment_attempt",
+        )
+        .prefetch_related("tickets")
+        .order_by("-created_at", "-id")
+    )
+
+    return [
+        {
+            "order_id": order.id,
+            "order_status": order.status,
+            "created_at": order.created_at,
+            "event_id": order.reservation.ticket_type.event_id,
+            "event_title": order.reservation.ticket_type.event.title,
+            "ticket_type_id": order.reservation.ticket_type_id,
+            "ticket_type_name": order.reservation.ticket_type.name,
+            "customer_id": order.reservation.customer_id,
+            "customer_username": order.reservation.customer.username,
+            "quantity": order.reservation.quantity,
+            "ticket_count": len(order.tickets.all()),
+            "gross_amount_cents": order.gross_amount_cents,
+            "platform_fee_cents": order.platform_fee_cents,
+            "organizer_net_cents": order.organizer_net_cents,
+            "payment_attempt_id": order.payment_attempt_id,
+            "payment_status": order.payment_attempt.status,
+            "merchant_reference": order.payment_attempt.merchant_reference,
+        }
+        for order in orders
+    ]
+
+
 def calculate_order_amounts(
     *,
     gross_amount_cents,

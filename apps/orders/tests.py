@@ -17,6 +17,7 @@ from .services import (
     _create_order_for_successful_payment,
     _generate_ticket_code,
     calculate_order_amounts,
+    get_organizer_order_details,
     get_organizer_order_summary,
 )
 
@@ -540,6 +541,122 @@ class OrderServiceTests(TestCase):
         self.assertEqual(summary["gross_amount_cents"], 5000)
         self.assertEqual(summary["platform_fee_cents"], 500)
         self.assertEqual(summary["organizer_net_cents"], 4500)
+
+    def test_get_organizer_order_details_scopes_to_organizer(self):
+        organizer = User.objects.create_user(
+            username="detailsorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        other_organizer = User.objects.create_user(
+            username="detailsotherorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="detailscustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Details Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        other_event = Event.objects.create(
+            organizer=other_organizer,
+            title="Other Details Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        other_ticket_type = TicketType.objects.create(
+            event=other_event,
+            name="General Admission",
+            price_cents=5000,
+            total_quantity=100,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        other_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=other_ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="details-payment-key",
+            merchant_reference="details-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        other_payment_attempt = PaymentAttempt.objects.create(
+            reservation=other_reservation,
+            idempotency_key="other-details-payment-key",
+            merchant_reference="other-details-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        order = _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+        _create_order_for_successful_payment(
+            reservation=other_reservation,
+            payment_attempt=other_payment_attempt,
+        )
+
+        details = get_organizer_order_details(
+            organizer=organizer,
+        )
+
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0]["order_id"], order.id)
+        self.assertEqual(details[0]["event_title"], "Details Event")
+        self.assertEqual(
+            details[0]["ticket_type_name"],
+            "General Admission",
+        )
+        self.assertEqual(
+            details[0]["customer_username"],
+            "detailscustomer",
+        )
+        self.assertEqual(details[0]["quantity"], 2)
+        self.assertEqual(details[0]["ticket_count"], 2)
+        self.assertEqual(details[0]["gross_amount_cents"], 5000)
+        self.assertEqual(details[0]["platform_fee_cents"], 500)
+        self.assertEqual(details[0]["organizer_net_cents"], 4500)
+        self.assertEqual(
+            details[0]["merchant_reference"],
+            "details-payment-reference",
+        )
 
 
 class OrganizerOrderSummaryApiTests(APITestCase):
