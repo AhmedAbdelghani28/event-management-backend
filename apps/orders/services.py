@@ -2,6 +2,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.db.models import Count, Sum
 from .models import Order, Ticket
+from apps.notifications.services import send_order_confirmed_email
 from apps.reconciliation.models import Reconciliation
 
 
@@ -178,6 +179,11 @@ def _create_order_for_successful_payment(
         order=order,
         status=Reconciliation.Status.NOT_RECONCILED,
     )
+
+    try:
+        send_order_confirmed_email(order=order)
+    except Exception:
+        pass
 
     return order
 def _generate_ticket_code():

@@ -1,7 +1,8 @@
 from datetime import timedelta
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -381,6 +382,9 @@ class OrderServiceTests(TestCase):
             0,
         )
 
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
     def test_create_order_for_successful_payment_creates_order_tickets_and_reconciliation(self):
         organizer = User.objects.create_user(
             username="successfulorderorganizer",
@@ -389,6 +393,7 @@ class OrderServiceTests(TestCase):
 
         customer = User.objects.create_user(
             username="successfulordercustomer",
+            email="successfulordercustomer@example.com",
             role=User.Role.CUSTOMER,
         )
 
@@ -461,6 +466,11 @@ class OrderServiceTests(TestCase):
                 order=order,
                 status=Reconciliation.Status.NOT_RECONCILED,
             ).exists()
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ["successfulordercustomer@example.com"],
         )
 
     def test_get_organizer_order_summary_scopes_to_organizer(self):
