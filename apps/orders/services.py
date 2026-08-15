@@ -2,6 +2,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.db.models import Count, Sum
 from .models import Order, Ticket
+from apps.audit.services import record_audit_log
 from apps.notifications.services import send_order_confirmed_email
 from apps.reconciliation.models import Reconciliation
 
@@ -178,6 +179,20 @@ def _create_order_for_successful_payment(
     Reconciliation.objects.create(
         order=order,
         status=Reconciliation.Status.NOT_RECONCILED,
+    )
+
+    record_audit_log(
+        actor=reservation.customer,
+        action="order.created",
+        target=order,
+        metadata={
+            "reservation_id": reservation.id,
+            "payment_attempt_id": payment_attempt.id,
+            "ticket_count": reservation.quantity,
+            "gross_amount_cents": order.gross_amount_cents,
+            "platform_fee_cents": order.platform_fee_cents,
+            "organizer_net_cents": order.organizer_net_cents,
+        },
     )
 
     try:

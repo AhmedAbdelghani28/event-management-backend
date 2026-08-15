@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from .models import Order, Ticket
 from .reports import build_organizer_order_details_pdf
+from apps.audit.models import AuditLog
 from apps.events.models import Event, TicketType
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
@@ -471,6 +472,16 @@ class OrderServiceTests(TestCase):
         self.assertEqual(
             mail.outbox[0].to,
             ["successfulordercustomer@example.com"],
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="order.created",
+                target_type="orders.Order",
+                target_id=str(order.id),
+                metadata__ticket_count=3,
+                metadata__gross_amount_cents=7500,
+            ).exists()
         )
 
     def test_get_organizer_order_summary_scopes_to_organizer(self):
