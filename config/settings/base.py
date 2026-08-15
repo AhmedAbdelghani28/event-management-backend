@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     "apps.payments.apps.PaymentsConfig",
     "apps.orders.apps.OrdersConfig",
     "apps.reconciliation.apps.ReconciliationConfig",
+    "apps.audit.apps.AuditConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
