@@ -725,3 +725,83 @@ class OrganizerOrderSummaryApiTests(APITestCase):
         self.assertEqual(response.data["gross_amount_cents"], 5000)
         self.assertEqual(response.data["platform_fee_cents"], 500)
         self.assertEqual(response.data["organizer_net_cents"], 4500)
+
+
+class OrganizerOrderDetailsApiTests(APITestCase):
+    def test_organizer_can_view_order_details(self):
+        organizer = User.objects.create_user(
+            username="apidetailsorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apidetailscustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API Details Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-details-payment-key",
+            merchant_reference="api-details-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        order = _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+
+        self.client.force_authenticate(user=organizer)
+
+        response = self.client.get(
+            reverse("organizer_order_details")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(
+            response.data["results"][0]["order_id"],
+            order.id,
+        )
+        self.assertEqual(
+            response.data["results"][0]["event_title"],
+            "API Details Event",
+        )
+        self.assertEqual(
+            response.data["results"][0]["ticket_count"],
+            2,
+        )
+        self.assertEqual(
+            response.data["results"][0]["organizer_net_cents"],
+            4500,
+        )

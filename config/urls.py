@@ -1,5 +1,8 @@
 from apps.accounts.views import MeView
-from apps.orders.views import OrganizerOrderSummaryView
+from apps.orders.views import (
+    OrganizerOrderDetailsView,
+    OrganizerOrderSummaryView,
+)
 from apps.payments.views import (
     PaymobWebhookView,
     PaymentStatusView,
@@ -55,5 +58,10 @@ urlpatterns = [
         "api/orders/organizer/summary/",
         OrganizerOrderSummaryView.as_view(),
         name="organizer_order_summary",
+    ),
+    path(
+        "api/orders/organizer/details/",
+        OrganizerOrderDetailsView.as_view(),
+        name="organizer_order_details",
     ),
 ]
