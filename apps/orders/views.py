@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsOrganizer
+from .reports import build_organizer_order_details_pdf
 from .services import (
     get_organizer_order_details,
     get_organizer_order_summary,
@@ -91,5 +92,25 @@ class OrganizerOrderDetailsCsvView(APIView):
                     detail["merchant_reference"],
                 ]
             )
+
+        return response
+
+
+class OrganizerOrderDetailsPdfView(APIView):
+    permission_classes = [IsOrganizer]
+
+    def get(self, request):
+        pdf_bytes = build_organizer_order_details_pdf(
+            details=get_organizer_order_details(
+                organizer=request.user,
+            )
+        )
+        response = HttpResponse(
+            pdf_bytes,
+            content_type="application/pdf",
+        )
+        response["Content-Disposition"] = (
+            'attachment; filename="organizer-order-details.pdf"'
+        )
 
         return response

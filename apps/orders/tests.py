@@ -901,3 +901,71 @@ class OrganizerOrderDetailsCsvApiTests(APITestCase):
         self.assertIn("General Admission", content)
         self.assertIn("apicsvcustomer", content)
         self.assertIn("api-csv-payment-reference", content)
+
+
+class OrganizerOrderDetailsPdfApiTests(APITestCase):
+    def test_organizer_can_export_order_details_pdf(self):
+        organizer = User.objects.create_user(
+            username="apipdforganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apipdfcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API PDF Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-pdf-payment-key",
+            merchant_reference="api-pdf-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+
+        self.client.force_authenticate(user=organizer)
+
+        response = self.client.get(
+            reverse("organizer_order_details_pdf")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            response["Content-Type"],
+            "application/pdf",
+        )
+        self.assertTrue(response.content.startswith(b"%PDF"))
