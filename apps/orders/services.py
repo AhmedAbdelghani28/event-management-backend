@@ -9,9 +9,35 @@ def _money_sum(value):
     return value or 0
 
 
-def get_organizer_order_summary(*, organizer):
-    organizer_orders = Order.objects.filter(
+def _get_organizer_orders(
+    *,
+    organizer,
+    created_at_from=None,
+    created_at_to=None,
+):
+    orders = Order.objects.filter(
         reservation__ticket_type__event__organizer=organizer,
+    )
+
+    if created_at_from:
+        orders = orders.filter(created_at__gte=created_at_from)
+
+    if created_at_to:
+        orders = orders.filter(created_at__lte=created_at_to)
+
+    return orders
+
+
+def get_organizer_order_summary(
+    *,
+    organizer,
+    created_at_from=None,
+    created_at_to=None,
+):
+    organizer_orders = _get_organizer_orders(
+        organizer=organizer,
+        created_at_from=created_at_from,
+        created_at_to=created_at_to,
     )
 
     summary = (
@@ -45,11 +71,17 @@ def get_organizer_order_summary(*, organizer):
     }
 
 
-def get_organizer_order_details(*, organizer):
+def get_organizer_order_details(
+    *,
+    organizer,
+    created_at_from=None,
+    created_at_to=None,
+):
     orders = (
-        Order.objects
-        .filter(
-            reservation__ticket_type__event__organizer=organizer,
+        _get_organizer_orders(
+            organizer=organizer,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
         )
         .select_related(
             "reservation__customer",

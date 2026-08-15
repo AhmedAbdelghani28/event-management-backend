@@ -564,6 +564,88 @@ class OrderServiceTests(TestCase):
         self.assertEqual(summary["platform_fee_cents"], 500)
         self.assertEqual(summary["organizer_net_cents"], 4500)
 
+    def test_get_organizer_order_summary_filters_by_created_at(self):
+        organizer = User.objects.create_user(
+            username="summaryfilterorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="summaryfiltercustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Summary Filter Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        old_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="summary-filter-payment-key",
+            merchant_reference="summary-filter-payment-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        old_payment_attempt = PaymentAttempt.objects.create(
+            reservation=old_reservation,
+            idempotency_key="summary-filter-old-payment-key",
+            merchant_reference="summary-filter-old-payment-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+        old_order = _create_order_for_successful_payment(
+            reservation=old_reservation,
+            payment_attempt=old_payment_attempt,
+        )
+
+        old_order.created_at = now - timedelta(days=30)
+        old_order.save(update_fields=["created_at"])
+
+        summary = get_organizer_order_summary(
+            organizer=organizer,
+            created_at_from=now - timedelta(days=1),
+        )
+
+        self.assertEqual(summary["order_count"], 1)
+        self.assertEqual(summary["ticket_count"], 1)
+        self.assertEqual(summary["gross_amount_cents"], 2500)
+
     def test_get_organizer_order_details_scopes_to_organizer(self):
         organizer = User.objects.create_user(
             username="detailsorganizer",
