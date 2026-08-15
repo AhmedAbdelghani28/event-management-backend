@@ -1,4 +1,5 @@
 from apps.accounts.views import MeView
+from apps.audit.views import AuditLogListView
 from apps.orders.views import (
     OrganizerOrderDetailsView,
     OrganizerOrderDetailsCsvView,
@@ -35,6 +36,11 @@ urlpatterns = [
         "api/auth/me/",
         MeView.as_view(),
         name="me",
+    ),
+    path(
+        "api/audit/logs/",
+        AuditLogListView.as_view(),
+        name="audit_log_list",
     ),
     path(
         "api/payments/start/",

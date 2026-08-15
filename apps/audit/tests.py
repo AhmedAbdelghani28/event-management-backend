@@ -127,3 +127,59 @@ class AuditLogMiddlewareTests(APITestCase):
                 action="api.get",
             ).exists()
         )
+
+
+class AuditLogListApiTests(APITestCase):
+    def test_support_can_list_audit_logs(self):
+        support = User.objects.create_user(
+            username="auditlistsupport",
+            role=User.Role.SUPPORT,
+        )
+
+        actor = User.objects.create_user(
+            username="auditlistactor",
+            role=User.Role.CUSTOMER,
+        )
+
+        AuditLog.objects.create(
+            actor=actor,
+            action="reservation.created",
+            target_type="reservations.Reservation",
+            target_id="123",
+            metadata={
+                "quantity": 2,
+            },
+        )
+
+        self.client.force_authenticate(user=support)
+
+        response = self.client.get(reverse("audit_log_list"))
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(
+            response.data["results"][0]["action"],
+            "reservation.created",
+        )
+        self.assertEqual(
+            response.data["results"][0]["actor_username"],
+            "auditlistactor",
+        )
+
+    def test_customer_cannot_list_audit_logs(self):
+        customer = User.objects.create_user(
+            username="auditlistcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        self.client.force_authenticate(user=customer)
+
+        response = self.client.get(reverse("audit_log_list"))
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
