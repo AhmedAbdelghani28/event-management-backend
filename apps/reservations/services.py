@@ -26,7 +26,7 @@ def _expire_reservations_for_ticket_type_locked(
     )
 
     if not expired_reservations:
-        return 0
+        return []
 
     released_quantity = sum(
         expired_reservation.quantity
@@ -51,7 +51,7 @@ def _expire_reservations_for_ticket_type_locked(
             "updated_at",
         ]
     )
-    return len(expired_reservations)
+    return expired_reservations
 
 
 def create_reservation(
@@ -250,7 +250,21 @@ def expire_reservations_for_ticket_type(
 
         now = timezone.now()
 
-        return _expire_reservations_for_ticket_type_locked(
+        expired_reservations = _expire_reservations_for_ticket_type_locked(
             ticket_type=locked_ticket_type,
             now=now,
         )
+
+    for expired_reservation in expired_reservations:
+        record_audit_log(
+            actor=expired_reservation.customer,
+            action="reservation.expired",
+            target=expired_reservation,
+            metadata={
+                "ticket_type_id": expired_reservation.ticket_type_id,
+                "event_id": expired_reservation.ticket_type.event_id,
+                "quantity": expired_reservation.quantity,
+            },
+        )
+
+    return len(expired_reservations)

@@ -754,6 +754,15 @@ class ReservationExpirationServiceTests(TestCase):
         )
 
         self.assertEqual(ticket_type.held_quantity, 3)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="reservation.expired",
+                target_type="reservations.Reservation",
+                target_id=str(expired_reservation.id),
+                metadata__quantity=2,
+            ).exists()
+        )
 class ReservationExpirationTaskTests(TestCase):
     def test_expire_due_reservations(self):
         organizer = User.objects.create_user(
