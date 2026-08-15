@@ -1,6 +1,9 @@
 import csv
 
 from django.http import HttpResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -12,13 +15,47 @@ from .services import (
 )
 
 
+def _parse_order_report_filters(request):
+    filters = {}
+
+    for param_name in ("created_at_from", "created_at_to"):
+        value = request.query_params.get(param_name)
+
+        if not value:
+            continue
+
+        parsed_value = parse_datetime(value)
+
+        if parsed_value is None:
+            return None, Response(
+                {
+                    param_name:
+                        "Enter a valid ISO 8601 datetime."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if timezone.is_naive(parsed_value):
+            parsed_value = timezone.make_aware(parsed_value)
+
+        filters[param_name] = parsed_value
+
+    return filters, None
+
+
 class OrganizerOrderSummaryView(APIView):
     permission_classes = [IsOrganizer]
 
     def get(self, request):
+        filters, error_response = _parse_order_report_filters(request)
+
+        if error_response:
+            return error_response
+
         return Response(
             get_organizer_order_summary(
                 organizer=request.user,
+                **filters,
             )
         )
 
@@ -27,10 +64,16 @@ class OrganizerOrderDetailsView(APIView):
     permission_classes = [IsOrganizer]
 
     def get(self, request):
+        filters, error_response = _parse_order_report_filters(request)
+
+        if error_response:
+            return error_response
+
         return Response(
             {
                 "results": get_organizer_order_details(
                     organizer=request.user,
+                    **filters,
                 )
             }
         )
@@ -40,6 +83,11 @@ class OrganizerOrderDetailsCsvView(APIView):
     permission_classes = [IsOrganizer]
 
     def get(self, request):
+        filters, error_response = _parse_order_report_filters(request)
+
+        if error_response:
+            return error_response
+
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = (
             'attachment; filename="organizer-order-details.csv"'
@@ -70,6 +118,7 @@ class OrganizerOrderDetailsCsvView(APIView):
 
         for detail in get_organizer_order_details(
             organizer=request.user,
+            **filters,
         ):
             writer.writerow(
                 [
@@ -100,9 +149,15 @@ class OrganizerOrderDetailsPdfView(APIView):
     permission_classes = [IsOrganizer]
 
     def get(self, request):
+        filters, error_response = _parse_order_report_filters(request)
+
+        if error_response:
+            return error_response
+
         pdf_bytes = build_organizer_order_details_pdf(
             details=get_organizer_order_details(
                 organizer=request.user,
+                **filters,
             )
         )
         response = HttpResponse(
