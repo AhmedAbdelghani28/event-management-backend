@@ -1,6 +1,7 @@
 from apps.accounts.views import MeView
 from apps.orders.views import (
     OrganizerOrderDetailsView,
+    OrganizerOrderDetailsCsvView,
     OrganizerOrderSummaryView,
 )
 from apps.payments.views import (
@@ -63,5 +64,10 @@ urlpatterns = [
         "api/orders/organizer/details/",
         OrganizerOrderDetailsView.as_view(),
         name="organizer_order_details",
+    ),
+    path(
+        "api/orders/organizer/details.csv",
+        OrganizerOrderDetailsCsvView.as_view(),
+        name="organizer_order_details_csv",
     ),
 ]

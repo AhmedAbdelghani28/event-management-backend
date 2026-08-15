@@ -805,3 +805,77 @@ class OrganizerOrderDetailsApiTests(APITestCase):
             response.data["results"][0]["organizer_net_cents"],
             4500,
         )
+
+
+class OrganizerOrderDetailsCsvApiTests(APITestCase):
+    def test_organizer_can_export_order_details_csv(self):
+        organizer = User.objects.create_user(
+            username="apicsvorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apicsvcustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API CSV Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-csv-payment-key",
+            merchant_reference="api-csv-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+
+        self.client.force_authenticate(user=organizer)
+
+        response = self.client.get(
+            reverse("organizer_order_details_csv")
+        )
+
+        content = response.content.decode()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            response["Content-Type"],
+            "text/csv",
+        )
+        self.assertIn("order_id,order_status,created_at", content)
+        self.assertIn("API CSV Event", content)
+        self.assertIn("General Admission", content)
+        self.assertIn("apicsvcustomer", content)
+        self.assertIn("api-csv-payment-reference", content)

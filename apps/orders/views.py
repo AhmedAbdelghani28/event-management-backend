@@ -1,3 +1,6 @@
+import csv
+
+from django.http import HttpResponse
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -30,3 +33,63 @@ class OrganizerOrderDetailsView(APIView):
                 )
             }
         )
+
+
+class OrganizerOrderDetailsCsvView(APIView):
+    permission_classes = [IsOrganizer]
+
+    def get(self, request):
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = (
+            'attachment; filename="organizer-order-details.csv"'
+        )
+
+        writer = csv.writer(response)
+        writer.writerow(
+            [
+                "order_id",
+                "order_status",
+                "created_at",
+                "event_id",
+                "event_title",
+                "ticket_type_id",
+                "ticket_type_name",
+                "customer_id",
+                "customer_username",
+                "quantity",
+                "ticket_count",
+                "gross_amount_cents",
+                "platform_fee_cents",
+                "organizer_net_cents",
+                "payment_attempt_id",
+                "payment_status",
+                "merchant_reference",
+            ]
+        )
+
+        for detail in get_organizer_order_details(
+            organizer=request.user,
+        ):
+            writer.writerow(
+                [
+                    detail["order_id"],
+                    detail["order_status"],
+                    detail["created_at"].isoformat(),
+                    detail["event_id"],
+                    detail["event_title"],
+                    detail["ticket_type_id"],
+                    detail["ticket_type_name"],
+                    detail["customer_id"],
+                    detail["customer_username"],
+                    detail["quantity"],
+                    detail["ticket_count"],
+                    detail["gross_amount_cents"],
+                    detail["platform_fee_cents"],
+                    detail["organizer_net_cents"],
+                    detail["payment_attempt_id"],
+                    detail["payment_status"],
+                    detail["merchant_reference"],
+                ]
+            )
+
+        return response
