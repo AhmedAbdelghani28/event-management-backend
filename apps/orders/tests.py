@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from .models import Order, Ticket
+from .reports import build_organizer_order_details_pdf
 from apps.events.models import Event, TicketType
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
@@ -76,6 +77,27 @@ class OrderModelTests(TestCase):
                     platform_fee_cents=0,
                     organizer_net_cents=0,
                 )
+
+
+class OrderReportTests(TestCase):
+    def test_build_organizer_order_details_pdf_returns_pdf_bytes(self):
+        pdf_bytes = build_organizer_order_details_pdf(
+            details=[
+                {
+                    "order_id": 1,
+                    "event_title": "PDF Event",
+                    "ticket_type_name": "General Admission",
+                    "customer_username": "pdfcustomer",
+                    "quantity": 2,
+                    "gross_amount_cents": 5000,
+                    "platform_fee_cents": 500,
+                    "organizer_net_cents": 4500,
+                    "payment_status": PaymentAttempt.Status.SUCCESSFUL,
+                }
+            ]
+        )
+
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
 
     def test_order_platform_fee_cannot_be_negative(self):
         organizer = User.objects.create_user(
