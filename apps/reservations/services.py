@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
+from apps.audit.services import record_audit_log
 from apps.events.models import Event, TicketType
 
 from .models import Reservation
@@ -130,6 +131,18 @@ def create_reservation(
             {"quantity": "Not enough tickets are available."}
         )
 
+    record_audit_log(
+        actor=customer,
+        action="reservation.created",
+        target=reservation,
+        metadata={
+            "ticket_type_id": reservation.ticket_type_id,
+            "event_id": reservation.ticket_type.event_id,
+            "quantity": reservation.quantity,
+            "expires_at": reservation.expires_at.isoformat(),
+        },
+    )
+
     return reservation
 def cancel_reservation(
     *,
@@ -211,6 +224,17 @@ def cancel_reservation(
                 "Expired reservations cannot be cancelled."
             }
         )
+
+    record_audit_log(
+        actor=customer,
+        action="reservation.cancelled",
+        target=cancelled_reservation,
+        metadata={
+            "ticket_type_id": cancelled_reservation.ticket_type_id,
+            "event_id": cancelled_reservation.ticket_type.event_id,
+            "quantity": cancelled_reservation.quantity,
+        },
+    )
 
     return cancelled_reservation
 def expire_reservations_for_ticket_type(

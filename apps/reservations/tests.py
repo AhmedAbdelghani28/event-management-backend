@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from .tasks import expire_due_reservations
+from apps.audit.models import AuditLog
 from apps.events.models import Event, TicketType
 from apps.events.services import create_event, create_ticket_type
 
@@ -239,6 +240,15 @@ class ReservationServiceTests(TestCase):
         self.assertLessEqual(
             reservation.expires_at,
             after_creation + timedelta(minutes=15),
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="reservation.created",
+                target_type="reservations.Reservation",
+                target_id=str(reservation.id),
+                metadata__quantity=2,
+            ).exists()
         )
 
     def test_create_reservation_increases_held_quantity(self):
@@ -615,6 +625,15 @@ class ReservationCancellationServiceTests(TestCase):
         )
 
         self.assertEqual(ticket_type.held_quantity, 0)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="reservation.cancelled",
+                target_type="reservations.Reservation",
+                target_id=str(cancelled_reservation.id),
+                metadata__quantity=2,
+            ).exists()
+        )
 
     def test_expired_reservation_cannot_be_cancelled(self):
         organizer = User.objects.create_user(
