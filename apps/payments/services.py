@@ -519,13 +519,26 @@ def start_payment_attempt(
                 }
             )
 
-        return PaymentAttempt.objects.create(
+        payment_attempt = PaymentAttempt.objects.create(
             reservation=locked_reservation,
             idempotency_key=idempotency_key,
             merchant_reference=_generate_merchant_reference(),
             amount_cents=amount_cents,
             status=PaymentAttempt.Status.PENDING,
         )
+
+    record_audit_log(
+        actor=customer,
+        action="payment.attempt.started",
+        target=payment_attempt,
+        metadata={
+            "reservation_id": payment_attempt.reservation_id,
+            "amount_cents": payment_attempt.amount_cents,
+            "merchant_reference": payment_attempt.merchant_reference,
+        },
+    )
+
+    return payment_attempt
 
 
 def mark_payment_attempt_failed(

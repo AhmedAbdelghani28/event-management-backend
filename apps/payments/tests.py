@@ -848,6 +848,16 @@ class PaymentServiceTests(TestCase):
         self.assertTrue(
             payment_attempt.merchant_reference.startswith("pay_")
         )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="payment.attempt.started",
+                target_type="payments.PaymentAttempt",
+                target_id=str(payment_attempt.id),
+                metadata__reservation_id=reservation.id,
+                metadata__amount_cents=5000,
+            ).exists()
+        )
 
     def test_start_payment_attempt_with_same_idempotency_key_returns_existing_attempt(self):
         organizer = User.objects.create_user(
