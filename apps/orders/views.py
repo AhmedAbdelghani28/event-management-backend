@@ -40,6 +40,19 @@ def _parse_order_report_filters(request):
 
         filters[param_name] = parsed_value
 
+    event_id = request.query_params.get("event_id")
+
+    if event_id:
+        try:
+            filters["event_id"] = int(event_id)
+        except ValueError:
+            return None, Response(
+                {
+                    "event_id": "Enter a valid integer."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     return filters, None
 
 

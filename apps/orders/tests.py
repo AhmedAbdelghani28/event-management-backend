@@ -1017,6 +1017,111 @@ class OrganizerOrderSummaryApiTests(APITestCase):
         self.assertEqual(response.data["ticket_count"], 1)
         self.assertEqual(response.data["gross_amount_cents"], 2500)
 
+    def test_organizer_summary_accepts_event_id_filter(self):
+        organizer = User.objects.create_user(
+            username="apieventfiltersummaryorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apieventfiltersummarycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API Event Filter Summary Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        other_event = Event.objects.create(
+            organizer=organizer,
+            title="Other API Event Filter Summary Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=1,
+        )
+
+        other_ticket_type = TicketType.objects.create(
+            event=other_event,
+            name="VIP",
+            price_cents=5000,
+            total_quantity=100,
+            sold_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        other_reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=other_ticket_type,
+            quantity=1,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-event-filter-summary-payment-key",
+            merchant_reference="api-event-filter-summary-payment-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        other_payment_attempt = PaymentAttempt.objects.create(
+            reservation=other_reservation,
+            idempotency_key="other-api-event-filter-summary-payment-key",
+            merchant_reference=(
+                "other-api-event-filter-summary-payment-reference"
+            ),
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+        _create_order_for_successful_payment(
+            reservation=other_reservation,
+            payment_attempt=other_payment_attempt,
+        )
+
+        self.client.force_authenticate(user=organizer)
+
+        response = self.client.get(
+            reverse("organizer_order_summary"),
+            {
+                "event_id": event.id,
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(response.data["order_count"], 1)
+        self.assertEqual(response.data["ticket_count"], 1)
+        self.assertEqual(response.data["gross_amount_cents"], 2500)
+
 
 class OrganizerOrderDetailsApiTests(APITestCase):
     def test_organizer_can_view_order_details(self):
