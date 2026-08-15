@@ -11,6 +11,7 @@ from uuid import uuid4
 from apps.events.models import TicketType
 from apps.reservations.models import Reservation
 from django.db import transaction
+from apps.audit.services import record_audit_log
 from apps.orders.services import (
     _create_order_for_successful_payment,
 )
@@ -390,6 +391,16 @@ def process_paymob_transaction_webhook(*, payload):
         transaction_payload=transaction_payload,
     )
 
+    audit_metadata = {
+        "paymob_transaction_id": str(
+            transaction_payload.get("id", "")
+        ),
+        "merchant_reference": merchant_reference,
+        "amount_cents": transaction_payload.get("amount_cents"),
+        "success": transaction_payload.get("success"),
+        "pending": transaction_payload.get("pending"),
+    }
+
     if not _is_paymob_successful_transaction(
         transaction_payload=transaction_payload,
     ):
@@ -399,12 +410,23 @@ def process_paymob_transaction_webhook(*, payload):
             failed_attempt = mark_payment_attempt_failed(
                 payment_attempt=payment_attempt,
             )
+            record_audit_log(
+                action="paymob.webhook.failed",
+                target=failed_attempt,
+                metadata=audit_metadata,
+            )
 
             return {
                 "processed": True,
                 "payment_attempt": failed_attempt,
                 "order": None,
             }
+
+        record_audit_log(
+            action="paymob.webhook.ignored",
+            target=payment_attempt,
+            metadata=audit_metadata,
+        )
 
         return {
             "processed": False,
@@ -418,6 +440,15 @@ def process_paymob_transaction_webhook(*, payload):
         provider_reference=_get_paymob_webhook_provider_reference(
             transaction_payload=transaction_payload,
         ),
+    )
+    record_audit_log(
+        action="paymob.webhook.success",
+        target=payment_attempt,
+        metadata={
+            **audit_metadata,
+            "order_id": order.id if order else None,
+            "compensation_status": payment_attempt.compensation_status,
+        },
     )
 
     return {

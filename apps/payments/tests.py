@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.test import APITestCase
 from apps.events.models import Event, TicketType
+from apps.audit.models import AuditLog
 from apps.reservations.models import Reservation
 from apps.orders.models import Order, Ticket
 from apps.reconciliation.models import Reconciliation
@@ -3251,6 +3252,15 @@ class PaymobWebhookTests(APITestCase):
         self.assertTrue(
             Order.objects.filter(
                 payment_attempt=payment_attempt,
+            ).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="paymob.webhook.success",
+                target_type="payments.PaymentAttempt",
+                target_id=str(payment_attempt.id),
+                metadata__paymob_transaction_id="12345",
+                metadata__merchant_reference="webhook-process-reference",
             ).exists()
         )
 
