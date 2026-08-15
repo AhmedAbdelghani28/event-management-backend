@@ -2,7 +2,10 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
 from .models import Order, Ticket
 from apps.events.models import Event, TicketType
 from apps.payments.models import PaymentAttempt
@@ -537,3 +540,71 @@ class OrderServiceTests(TestCase):
         self.assertEqual(summary["gross_amount_cents"], 5000)
         self.assertEqual(summary["platform_fee_cents"], 500)
         self.assertEqual(summary["organizer_net_cents"], 4500)
+
+
+class OrganizerOrderSummaryApiTests(APITestCase):
+    def test_organizer_can_view_sales_summary(self):
+        organizer = User.objects.create_user(
+            username="apisummaryorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="apisummarycustomer",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="API Summary Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            sold_quantity=2,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=2,
+            status=Reservation.Status.CONFIRMED,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="api-summary-payment-key",
+            merchant_reference="api-summary-payment-reference",
+            amount_cents=5000,
+            status=PaymentAttempt.Status.SUCCESSFUL,
+        )
+
+        _create_order_for_successful_payment(
+            reservation=reservation,
+            payment_attempt=payment_attempt,
+        )
+
+        self.client.force_authenticate(user=organizer)
+
+        response = self.client.get(
+            reverse("organizer_order_summary")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(response.data["order_count"], 1)
+        self.assertEqual(response.data["ticket_count"], 2)
+        self.assertEqual(response.data["gross_amount_cents"], 5000)
+        self.assertEqual(response.data["platform_fee_cents"], 500)
+        self.assertEqual(response.data["organizer_net_cents"], 4500)
