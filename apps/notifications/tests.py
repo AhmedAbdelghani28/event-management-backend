@@ -5,6 +5,7 @@ from django.utils import timezone
 from datetime import timedelta
 
 from apps.events.models import Event, TicketType
+from apps.audit.models import AuditLog
 from apps.orders.models import Order
 from apps.payments.models import PaymentAttempt
 from apps.reservations.models import Reservation
@@ -103,3 +104,12 @@ class NotificationEmailServiceTests(TestCase):
             ["notification@example.com"],
         )
         self.assertIn("Notification Event", mail.outbox[0].subject)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="notification.order_confirmation.sent",
+                target_type="orders.Order",
+                target_id=str(order.id),
+                metadata__recipient="notification@example.com",
+            ).exists()
+        )

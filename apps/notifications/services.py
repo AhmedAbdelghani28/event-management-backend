@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.core.mail import send_mail
 
+from apps.audit.services import record_audit_log
+
 
 def send_notification_email(
     *,
@@ -23,9 +25,17 @@ def send_order_confirmed_email(*, order):
     event = reservation.ticket_type.event
 
     if not customer.email:
+        record_audit_log(
+            actor=customer,
+            action="notification.order_confirmation.skipped",
+            target=order,
+            metadata={
+                "reason": "missing_customer_email",
+            },
+        )
         return 0
 
-    return send_notification_email(
+    sent_count = send_notification_email(
         subject=f"Order confirmed: {event.title}",
         message=(
             f"Your order #{order.id} is confirmed for {event.title}.\n"
@@ -34,3 +44,15 @@ def send_order_confirmed_email(*, order):
         ),
         recipient_list=[customer.email],
     )
+
+    record_audit_log(
+        actor=customer,
+        action="notification.order_confirmation.sent",
+        target=order,
+        metadata={
+            "recipient": customer.email,
+            "sent_count": sent_count,
+        },
+    )
+
+    return sent_count
