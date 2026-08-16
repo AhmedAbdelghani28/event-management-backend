@@ -3085,3 +3085,717 @@ The notification test suite covers:
 - payment failed email sending;
 - reservation expired email sending.
 
+## Celery And Infrastructure
+
+The project uses Docker Compose for local infrastructure and Celery for background processing.
+
+The main background workflow is reservation expiration.
+
+### Files
+
+```text
+Dockerfile
+compose.yaml
+config/celery.py
+config/settings/base.py
+apps/reservations/tasks.py
+```
+
+### Dockerfile
+
+The Docker image is based on:
+
+```text
+python:3.12-slim
+```
+
+Important Dockerfile behavior:
+
+```text
+PYTHONDONTWRITEBYTECODE=1
+PYTHONUNBUFFERED=1
+WORKDIR=/app
+pip install -r requirements/base.txt
+create non-root app user
+copy project files into image
+run as app user
+expose port 8000
+```
+
+Default container command:
+
+```bash
+python manage.py runserver 0.0.0.0:8000
+```
+
+The same image is reused for:
+
+- Django API service;
+- Celery worker service;
+- Celery Beat service.
+
+### Docker Compose Services
+
+`compose.yaml` defines five services:
+
+```text
+api
+worker
+beat
+db
+rabbitmq
+```
+
+### api Service
+
+Purpose:
+
+```text
+Run the Django development server.
+```
+
+Port mapping:
+
+```text
+8000:8000
+```
+
+The service uses `.env` and overrides container-internal service hostnames:
+
+```text
+POSTGRES_HOST=db
+POSTGRES_PORT=5432
+RABBITMQ_HOST=rabbitmq
+RABBITMQ_PORT=5672
+```
+
+It waits for healthy:
+
+- PostgreSQL;
+- RabbitMQ.
+
+### worker Service
+
+Purpose:
+
+```text
+Run Celery workers.
+```
+
+Command:
+
+```bash
+celery -A config worker --loglevel=info --concurrency=2
+```
+
+The worker uses the same application image and environment pattern as the API service.
+
+It processes tasks discovered from installed Django apps.
+
+### beat Service
+
+Purpose:
+
+```text
+Run Celery Beat scheduler.
+```
+
+Command:
+
+```bash
+celery -A config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+```
+
+The Beat service schedules periodic tasks and sends them to RabbitMQ.
+
+### db Service
+
+Purpose:
+
+```text
+Run PostgreSQL.
+```
+
+Image:
+
+```text
+postgres:17.10
+```
+
+Environment variables:
+
+```text
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+```
+
+Port mapping:
+
+```text
+${POSTGRES_PORT}:5432
+```
+
+Persistent volume:
+
+```text
+postgres_data
+```
+
+Healthcheck:
+
+```bash
+pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}
+```
+
+### rabbitmq Service
+
+Purpose:
+
+```text
+Run RabbitMQ broker and management UI.
+```
+
+Image:
+
+```text
+rabbitmq:4.2.9-management
+```
+
+Environment variables:
+
+```text
+RABBITMQ_DEFAULT_USER
+RABBITMQ_DEFAULT_PASS
+```
+
+Port mappings:
+
+```text
+${RABBITMQ_PORT}:5672
+${RABBITMQ_MANAGEMENT_PORT}:15672
+```
+
+Persistent volume:
+
+```text
+rabbitmq_data
+```
+
+Healthcheck:
+
+```bash
+rabbitmq-diagnostics -q ping
+```
+
+### Celery Application
+
+Celery is configured in:
+
+```text
+config/celery.py
+```
+
+The module sets the default Django settings module:
+
+```text
+config.settings.development
+```
+
+The Celery app name is:
+
+```text
+event_management
+```
+
+Celery loads settings using the `CELERY_` namespace:
+
+```python
+app.config_from_object(
+    "django.conf:settings",
+    namespace="CELERY",
+)
+```
+
+Tasks are discovered automatically:
+
+```python
+app.autodiscover_tasks()
+```
+
+This allows task modules such as:
+
+```text
+apps/reservations/tasks.py
+```
+
+to be discovered without manually registering each task.
+
+### Celery Broker
+
+The broker is RabbitMQ.
+
+The broker URL is built from:
+
+```text
+RABBITMQ_USER
+RABBITMQ_PASSWORD
+RABBITMQ_HOST
+RABBITMQ_PORT
+```
+
+Broker URL shape:
+
+```text
+amqp://<user>:<password>@<host>:<port>//
+```
+
+The username and password are URL-escaped before being inserted into the broker URL.
+
+### Celery Serialization
+
+Celery settings:
+
+```text
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+```
+
+This means:
+
+- task results are not stored;
+- tasks are serialized as JSON;
+- workers only accept JSON payloads.
+
+### Celery Beat Schedule
+
+The periodic task schedule is defined in `config/settings/base.py`.
+
+Current schedule:
+
+```python
+CELERY_BEAT_SCHEDULE = {
+    "expire-due-reservations": {
+        "task": "apps.reservations.tasks.expire_due_reservations",
+        "schedule": 60.0,
+    },
+}
+```
+
+This means Celery Beat queues reservation expiration every:
+
+```text
+60 seconds
+```
+
+### Reservation Expiration Task
+
+Task:
+
+```text
+apps.reservations.tasks.expire_due_reservations
+```
+
+Purpose:
+
+```text
+Find active reservations whose expiration time has passed and expire them safely.
+```
+
+The task:
+
+1. Reads the current time.
+2. Finds distinct ticket type IDs with due active reservations.
+3. Processes each ticket type through `expire_reservations_for_ticket_type`.
+4. Returns the total expired count.
+
+The actual inventory-safe work lives in the reservation service layer.
+
+This keeps task code small and reuses the same tested business logic used elsewhere.
+
+### Local Infrastructure URLs
+
+Default local URLs:
+
+```text
+Django API: http://localhost:8000/
+RabbitMQ Management: http://localhost:15672/
+```
+
+RabbitMQ login uses:
+
+```text
+RABBITMQ_USER
+RABBITMQ_PASSWORD
+```
+
+from `.env`.
+
+### Running Infrastructure
+
+Start all services:
+
+```bash
+docker compose up --build
+```
+
+Run migrations in the API container:
+
+```bash
+docker compose exec api python manage.py migrate
+```
+
+Run tests in the API container:
+
+```bash
+docker compose exec api python manage.py test
+```
+
+Run the reservation expiration task manually from Django shell if needed:
+
+```python
+from apps.reservations.tasks import expire_due_reservations
+
+expired_count = expire_due_reservations.run()
+```
+
+### Infrastructure Tests
+
+Infrastructure behavior is mainly tested through application tests:
+
+- reservation expiration service tests;
+- reservation expiration task tests;
+- payment/order workflow tests that depend on reservation state;
+- full Django test suite.
+
+The Docker and RabbitMQ integration was also verified manually during development by running the API, worker, beat, PostgreSQL, and RabbitMQ services together.
+
+## Test Suite Structure
+
+The project has a broad Django test suite covering model constraints, service-layer business rules, API behavior, provider behavior, exports, audit logging, notifications, and background task behavior.
+
+Latest known full-suite checkpoint:
+
+```text
+176 tests passed
+```
+
+### Test Files
+
+Test files are organized by Django app:
+
+```text
+apps/accounts/tests.py
+apps/events/tests.py
+apps/reservations/tests.py
+apps/payments/tests.py
+apps/orders/tests.py
+apps/reconciliation/tests.py
+apps/audit/tests.py
+apps/notifications/tests.py
+```
+
+### Test Types
+
+The suite mainly uses:
+
+```text
+django.test.TestCase
+rest_framework.test.APITestCase
+```
+
+`TestCase` is used for:
+
+- model constraints;
+- service-layer behavior;
+- domain workflow rules;
+- task behavior;
+- report helper behavior;
+- notification services.
+
+`APITestCase` is used for:
+
+- authenticated API requests;
+- role-based endpoint access;
+- API response status codes;
+- API response payloads;
+- CSV and PDF export endpoints;
+- webhook endpoint behavior.
+
+### Accounts Tests
+
+File:
+
+```text
+apps/accounts/tests.py
+```
+
+Test classes:
+
+```text
+IsCustomerPermissionTests
+IsOrganizerPermissionTests
+IsSupportPermissionTests
+MeEndpointTests
+JwtLoginEndpointTests
+JwtRefreshEndpointTests
+```
+
+Coverage:
+
+- role permission classes;
+- JWT login;
+- JWT refresh;
+- authenticated `/api/auth/me/`;
+- rejection of unauthenticated `/api/auth/me/`.
+
+### Events Tests
+
+File:
+
+```text
+apps/events/tests.py
+```
+
+Test classes:
+
+```text
+EventModelTests
+EventServiceTests
+TicketTypeModelTests
+TicketTypeServiceTests
+```
+
+Coverage:
+
+- event time constraints;
+- event creation;
+- event publishing;
+- organizer ownership rules;
+- draft/published lifecycle rules;
+- ticket type creation;
+- ticket type updates;
+- ticket inventory constraints;
+- ticket type deletion rules.
+
+### Reservations Tests
+
+File:
+
+```text
+apps/reservations/tests.py
+```
+
+Test classes:
+
+```text
+ReservationModelTests
+ReservationServiceTests
+ReservationCancellationServiceTests
+ReservationExpirationServiceTests
+ReservationExpirationTaskTests
+```
+
+Coverage:
+
+- reservation quantity constraint;
+- reservation creation rules;
+- published-event requirement;
+- event-start validation;
+- held inventory updates;
+- insufficient inventory rejection;
+- expired hold release;
+- cancellation rules;
+- expiration service;
+- Celery expiration task.
+
+### Payments Tests
+
+File:
+
+```text
+apps/payments/tests.py
+```
+
+Test classes:
+
+```text
+PaymentAttemptModelTests
+PaymentServiceTests
+PaymobClientTests
+PaymobPaymentIntentionDataTests
+CreatePaymobPaymentIntentionTests
+StartPaymentApiTests
+SimulateSuccessfulPaymentApiTests
+PaymentStatusApiTests
+PaymobWebhookTests
+```
+
+Coverage:
+
+- payment attempt model constraints;
+- idempotency key behavior;
+- merchant reference behavior;
+- pending/failed/successful lifecycle rules;
+- failed payment retry behavior;
+- successful payment finalization;
+- late success compensation;
+- Paymob provider client;
+- simulated Paymob provider;
+- HMAC calculation;
+- webhook processing;
+- payment start API;
+- simulated success API;
+- payment status API.
+
+### Orders Tests
+
+File:
+
+```text
+apps/orders/tests.py
+```
+
+Test classes:
+
+```text
+OrderModelTests
+OrderReportTests
+TicketModelTests
+OrderServiceTests
+OrganizerOrderSummaryApiTests
+OrganizerOrderDetailsApiTests
+OrganizerOrderDetailsCsvApiTests
+OrganizerOrderDetailsPdfApiTests
+```
+
+Coverage:
+
+- order amount constraints;
+- ticket code uniqueness;
+- ticket code generation;
+- order amount calculation;
+- platform fee capping;
+- order/ticket/reconciliation creation;
+- organizer report scoping;
+- date filters;
+- event ID filters;
+- JSON report APIs;
+- CSV export API;
+- PDF export API.
+
+### Reconciliation Tests
+
+File:
+
+```text
+apps/reconciliation/tests.py
+```
+
+Test class:
+
+```text
+ReconciliationModelTests
+```
+
+Coverage:
+
+- provider amount cannot be negative.
+
+### Audit Tests
+
+File:
+
+```text
+apps/audit/tests.py
+```
+
+Test classes:
+
+```text
+AuditLogModelTests
+AuditServiceTests
+AuditLogMiddlewareTests
+AuditLogListApiTests
+```
+
+Coverage:
+
+- audit log creation;
+- target metadata derivation;
+- request metadata capture;
+- write-request middleware logging;
+- read requests are not logged;
+- support users can view audit logs;
+- customers cannot view audit logs.
+
+### Notifications Tests
+
+File:
+
+```text
+apps/notifications/tests.py
+```
+
+Test class:
+
+```text
+NotificationEmailServiceTests
+```
+
+Coverage:
+
+- generic email sending;
+- order confirmation email;
+- payment failed email;
+- reservation expired email.
+
+### Running Tests
+
+Run the full suite:
+
+```bash
+python manage.py test
+```
+
+Run Django system checks and tests:
+
+```bash
+python manage.py check && python manage.py test
+```
+
+Run one app:
+
+```bash
+python manage.py test apps.payments
+```
+
+Run one test class:
+
+```bash
+python manage.py test apps.payments.tests.PaymobWebhookTests
+```
+
+Run tests inside Docker:
+
+```bash
+docker compose exec api python manage.py test
+```
+
+### Testing Philosophy
+
+The project tests behavior rather than implementation details wherever possible.
+
+Important testing goals:
+
+- protect money and inventory rules;
+- prevent duplicate payments and duplicate orders;
+- verify idempotency;
+- verify role-based access;
+- verify external-provider boundaries with mocked or simulated clients;
+- verify reports and exports;
+- verify audit and notification side effects.
+
+The test suite is intentionally heavy around payments and reservations because those are the highest-risk parts of an event ticketing backend.
+
