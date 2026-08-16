@@ -56,3 +56,42 @@ def send_order_confirmed_email(*, order):
     )
 
     return sent_count
+
+
+def send_payment_failed_email(*, payment_attempt):
+    reservation = payment_attempt.reservation
+    customer = reservation.customer
+    event = reservation.ticket_type.event
+
+    if not customer.email:
+        record_audit_log(
+            actor=customer,
+            action="notification.payment_failed.skipped",
+            target=payment_attempt,
+            metadata={
+                "reason": "missing_customer_email",
+            },
+        )
+        return 0
+
+    sent_count = send_notification_email(
+        subject=f"Payment failed: {event.title}",
+        message=(
+            f"Your payment for {event.title} failed.\n"
+            f"Reservation #{reservation.id}\n"
+            "Please try again while your reservation is still active."
+        ),
+        recipient_list=[customer.email],
+    )
+
+    record_audit_log(
+        actor=customer,
+        action="notification.payment_failed.sent",
+        target=payment_attempt,
+        metadata={
+            "recipient": customer.email,
+            "sent_count": sent_count,
+        },
+    )
+
+    return sent_count

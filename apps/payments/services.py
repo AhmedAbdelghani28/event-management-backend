@@ -12,6 +12,7 @@ from apps.events.models import TicketType
 from apps.reservations.models import Reservation
 from django.db import transaction
 from apps.audit.services import record_audit_log
+from apps.notifications.services import send_payment_failed_email
 from apps.orders.services import (
     _create_order_for_successful_payment,
 )
@@ -572,7 +573,14 @@ def mark_payment_attempt_failed(
             ]
         )
 
-        return locked_attempt
+        failed_attempt = locked_attempt
+
+    try:
+        send_payment_failed_email(payment_attempt=failed_attempt)
+    except Exception:
+        pass
+
+    return failed_attempt
 
 
 def _validate_payment_attempt_can_succeed(payment_attempt):

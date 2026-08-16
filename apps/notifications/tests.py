@@ -12,6 +12,7 @@ from apps.reservations.models import Reservation
 from .services import (
     send_notification_email,
     send_order_confirmed_email,
+    send_payment_failed_email,
 )
 
 User = get_user_model()
@@ -111,5 +112,76 @@ class NotificationEmailServiceTests(TestCase):
                 target_type="orders.Order",
                 target_id=str(order.id),
                 metadata__recipient="notification@example.com",
+            ).exists()
+        )
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="Event Management <no-reply@example.com>",
+    )
+    def test_send_payment_failed_email(self):
+        organizer = User.objects.create_user(
+            username="failednotificationorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="failednotificationcustomer",
+            email="failednotification@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Failed Notification Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.ACTIVE,
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        payment_attempt = PaymentAttempt.objects.create(
+            reservation=reservation,
+            idempotency_key="failed-notification-payment-key",
+            merchant_reference="failed-notification-payment-reference",
+            amount_cents=2500,
+            status=PaymentAttempt.Status.FAILED,
+        )
+
+        sent_count = send_payment_failed_email(
+            payment_attempt=payment_attempt,
+        )
+
+        self.assertEqual(sent_count, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ["failednotification@example.com"],
+        )
+        self.assertIn("Payment failed", mail.outbox[0].subject)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="notification.payment_failed.sent",
+                target_type="payments.PaymentAttempt",
+                target_id=str(payment_attempt.id),
+                metadata__recipient="failednotification@example.com",
             ).exists()
         )
