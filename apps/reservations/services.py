@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.audit.services import record_audit_log
 from apps.events.models import Event, TicketType
+from apps.notifications.services import send_reservation_expired_email
 
 from .models import Reservation
 
@@ -266,5 +267,11 @@ def expire_reservations_for_ticket_type(
                 "quantity": expired_reservation.quantity,
             },
         )
+        try:
+            send_reservation_expired_email(
+                reservation=expired_reservation,
+            )
+        except Exception:
+            pass
 
     return len(expired_reservations)

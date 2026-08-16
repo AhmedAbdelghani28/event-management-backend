@@ -95,3 +95,41 @@ def send_payment_failed_email(*, payment_attempt):
     )
 
     return sent_count
+
+
+def send_reservation_expired_email(*, reservation):
+    customer = reservation.customer
+    event = reservation.ticket_type.event
+
+    if not customer.email:
+        record_audit_log(
+            actor=customer,
+            action="notification.reservation_expired.skipped",
+            target=reservation,
+            metadata={
+                "reason": "missing_customer_email",
+            },
+        )
+        return 0
+
+    sent_count = send_notification_email(
+        subject=f"Reservation expired: {event.title}",
+        message=(
+            f"Your reservation #{reservation.id} for {event.title} "
+            "has expired.\n"
+            "The held tickets have been released."
+        ),
+        recipient_list=[customer.email],
+    )
+
+    record_audit_log(
+        actor=customer,
+        action="notification.reservation_expired.sent",
+        target=reservation,
+        metadata={
+            "recipient": customer.email,
+            "sent_count": sent_count,
+        },
+    )
+
+    return sent_count

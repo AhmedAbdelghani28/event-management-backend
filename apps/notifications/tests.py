@@ -13,6 +13,7 @@ from .services import (
     send_notification_email,
     send_order_confirmed_email,
     send_payment_failed_email,
+    send_reservation_expired_email,
 )
 
 User = get_user_model()
@@ -183,5 +184,68 @@ class NotificationEmailServiceTests(TestCase):
                 target_type="payments.PaymentAttempt",
                 target_id=str(payment_attempt.id),
                 metadata__recipient="failednotification@example.com",
+            ).exists()
+        )
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="Event Management <no-reply@example.com>",
+    )
+    def test_send_reservation_expired_email(self):
+        organizer = User.objects.create_user(
+            username="expirednotificationorganizer",
+            role=User.Role.ORGANIZER,
+        )
+
+        customer = User.objects.create_user(
+            username="expirednotificationcustomer",
+            email="expirednotification@example.com",
+            role=User.Role.CUSTOMER,
+        )
+
+        now = timezone.now()
+
+        event = Event.objects.create(
+            organizer=organizer,
+            title="Expired Notification Event",
+            status=Event.Status.PUBLISHED,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, hours=2),
+        )
+
+        ticket_type = TicketType.objects.create(
+            event=event,
+            name="General Admission",
+            price_cents=2500,
+            total_quantity=100,
+            held_quantity=1,
+        )
+
+        reservation = Reservation.objects.create(
+            customer=customer,
+            ticket_type=ticket_type,
+            quantity=1,
+            status=Reservation.Status.EXPIRED,
+            expires_at=now - timedelta(minutes=10),
+        )
+
+        sent_count = send_reservation_expired_email(
+            reservation=reservation,
+        )
+
+        self.assertEqual(sent_count, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ["expirednotification@example.com"],
+        )
+        self.assertIn("Reservation expired", mail.outbox[0].subject)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=customer,
+                action="notification.reservation_expired.sent",
+                target_type="reservations.Reservation",
+                target_id=str(reservation.id),
+                metadata__recipient="expirednotification@example.com",
             ).exists()
         )

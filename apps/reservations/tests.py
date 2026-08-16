@@ -1,9 +1,10 @@
 from datetime import timedelta
 from .services import create_reservation, cancel_reservation
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from .tasks import expire_due_reservations
 from apps.audit.models import AuditLog
@@ -688,6 +689,9 @@ class ReservationCancellationServiceTests(TestCase):
 
         self.assertEqual(ticket_type.held_quantity, 0)
 class ReservationExpirationServiceTests(TestCase):
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
     def test_expire_reservations_for_ticket_type(self):
         organizer = User.objects.create_user(
             username="expirationserviceorganizer",
@@ -696,6 +700,7 @@ class ReservationExpirationServiceTests(TestCase):
 
         customer = User.objects.create_user(
             username="expirationservicecustomer",
+            email="expirationservicecustomer@example.com",
             role=User.Role.CUSTOMER,
         )
 
@@ -762,6 +767,11 @@ class ReservationExpirationServiceTests(TestCase):
                 target_id=str(expired_reservation.id),
                 metadata__quantity=2,
             ).exists()
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ["expirationservicecustomer@example.com"],
         )
 class ReservationExpirationTaskTests(TestCase):
     def test_expire_due_reservations(self):
