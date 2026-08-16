@@ -1941,3 +1941,1147 @@ The payments test suite covers:
 - Paymob webhook rejects wrong integration;
 - Paymob webhook rejects invalid HMAC.
 
+## Orders, Tickets, And Reconciliation
+
+The orders app owns confirmed orders, generated tickets, organizer sales reporting, CSV exports, and PDF exports.
+
+The reconciliation app owns reconciliation records linked to orders.
+
+Orders are not created directly by customers. They are created by the payment success workflow after a successful payment is finalized.
+
+### Files
+
+```text
+apps/orders/models.py
+apps/orders/services.py
+apps/orders/reports.py
+apps/orders/views.py
+apps/orders/tests.py
+apps/reconciliation/models.py
+apps/reconciliation/tests.py
+```
+
+### Order Model
+
+The `Order` model represents a confirmed purchase.
+
+Main fields:
+
+| Field | Purpose |
+| --- | --- |
+| `reservation` | One-to-one link to the confirmed reservation |
+| `payment_attempt` | One-to-one link to the successful payment attempt |
+| `status` | Order lifecycle status |
+| `gross_amount_cents` | Full customer payment amount |
+| `platform_fee_cents` | Platform fee retained by the system |
+| `organizer_net_cents` | Net amount owed to the organizer |
+| `created_at` | Creation timestamp |
+| `updated_at` | Last update timestamp |
+
+Order statuses:
+
+```text
+CONFIRMED
+REFUNDED
+```
+
+Default status:
+
+```text
+CONFIRMED
+```
+
+### Order Constraints
+
+The order model has database constraints for financial correctness:
+
+```text
+gross_amount_cents > 0
+platform_fee_cents >= 0
+organizer_net_cents >= 0
+gross_amount_cents = platform_fee_cents + organizer_net_cents
+```
+
+The balance constraint is important because the order stores money split fields.
+
+It guarantees:
+
+```text
+customer paid amount = platform fee + organizer net amount
+```
+
+### Ticket Model
+
+The `Ticket` model represents an individual issued ticket.
+
+Main fields:
+
+| Field | Purpose |
+| --- | --- |
+| `order` | Order that created the ticket |
+| `ticket_type` | Ticket type purchased |
+| `code` | Unique ticket code |
+| `status` | Ticket lifecycle status |
+| `created_at` | Creation timestamp |
+| `updated_at` | Last update timestamp |
+
+Ticket statuses:
+
+```text
+ACTIVE
+CANCELLED
+```
+
+Default status:
+
+```text
+ACTIVE
+```
+
+Ticket codes are unique.
+
+Generated ticket code shape:
+
+```text
+ticket_<uuid>
+```
+
+### Reconciliation Model
+
+The `Reconciliation` model tracks whether an order has been matched against provider/settlement data.
+
+Main fields:
+
+| Field | Purpose |
+| --- | --- |
+| `order` | One-to-one link to the order |
+| `status` | Reconciliation state |
+| `provider_transaction_id` | Provider transaction ID used during reconciliation |
+| `provider_amount_cents` | Provider-side amount used during reconciliation |
+| `last_checked_at` | Last reconciliation check timestamp |
+| `created_at` | Creation timestamp |
+| `updated_at` | Last update timestamp |
+
+Reconciliation statuses:
+
+```text
+NOT_RECONCILED
+RECONCILED
+MISMATCH
+```
+
+Default status:
+
+```text
+NOT_RECONCILED
+```
+
+The reconciliation model has a constraint:
+
+```text
+provider_amount_cents is null or provider_amount_cents >= 0
+```
+
+### Order Service Functions
+
+Order service logic lives in:
+
+```text
+apps/orders/services.py
+```
+
+Important functions:
+
+```text
+calculate_order_amounts
+_create_order_for_successful_payment
+get_organizer_order_summary
+get_organizer_order_details
+```
+
+### calculate_order_amounts
+
+Purpose:
+
+```text
+Calculate gross amount, platform fee, and organizer net amount.
+```
+
+Platform fee setting:
+
+```text
+PLATFORM_FEE_CENTS = 500
+```
+
+Formula:
+
+```text
+platform_fee_cents = min(PLATFORM_FEE_CENTS, gross_amount_cents)
+organizer_net_cents = gross_amount_cents - platform_fee_cents
+```
+
+The fee is capped at the gross amount so organizer net never becomes negative.
+
+Example:
+
+```text
+gross_amount_cents = 7500
+platform_fee_cents = 500
+organizer_net_cents = 7000
+```
+
+Small amount example:
+
+```text
+gross_amount_cents = 300
+platform_fee_cents = 300
+organizer_net_cents = 0
+```
+
+### _create_order_for_successful_payment
+
+Purpose:
+
+```text
+Create the order, tickets, reconciliation record, audit log, and confirmation email
+after a successful payment.
+```
+
+This function is called from the payment success workflow.
+
+It expects the reservation/payment state to already be valid and locked by the payment service.
+
+Steps:
+
+1. Calculate order amounts.
+2. Create an `Order` with status `CONFIRMED`.
+3. Create one `Ticket` per reserved quantity.
+4. Create a `Reconciliation` row with status `NOT_RECONCILED`.
+5. Record `order.created` audit log.
+6. Send order confirmation email.
+7. Return the created order.
+
+Ticket creation count:
+
+```text
+number of tickets = reservation.quantity
+```
+
+If the customer bought two tickets, two `Ticket` rows are created.
+
+### Order Creation Side Effects
+
+Successful order creation also creates:
+
+```text
+Ticket rows
+Reconciliation row
+AuditLog row
+Email notification
+```
+
+Audit action:
+
+```text
+order.created
+```
+
+Notification function:
+
+```text
+send_order_confirmed_email
+```
+
+Email failures are swallowed so order creation is not rolled back because of email delivery problems.
+
+### Organizer Order Scope
+
+Organizer report services scope orders through the event owner relationship:
+
+```text
+Order
+  -> Reservation
+    -> TicketType
+      -> Event
+        -> Organizer
+```
+
+The filter is:
+
+```text
+reservation__ticket_type__event__organizer = organizer
+```
+
+This prevents organizers from seeing orders for events they do not own.
+
+### Organizer Summary Report
+
+Function:
+
+```text
+get_organizer_order_summary
+```
+
+Returns:
+
+```text
+order_count
+ticket_count
+gross_amount_cents
+platform_fee_cents
+organizer_net_cents
+```
+
+The summary uses aggregate database queries for money totals:
+
+```text
+Count
+Sum
+```
+
+If a money sum is null because there are no matching orders, it is returned as:
+
+```text
+0
+```
+
+### Organizer Detail Report
+
+Function:
+
+```text
+get_organizer_order_details
+```
+
+Returns one dictionary per order.
+
+Main fields:
+
+```text
+order_id
+order_status
+created_at
+event_id
+event_title
+ticket_type_id
+ticket_type_name
+customer_id
+customer_username
+quantity
+ticket_count
+gross_amount_cents
+platform_fee_cents
+organizer_net_cents
+payment_attempt_id
+payment_status
+merchant_reference
+```
+
+The query uses:
+
+```text
+select_related
+prefetch_related
+```
+
+to avoid unnecessary database queries while building report rows.
+
+Rows are ordered by:
+
+```text
+created_at descending
+id descending
+```
+
+### Report Filters
+
+Organizer report services and views support:
+
+```text
+created_at_from
+created_at_to
+event_id
+```
+
+Date filters use order creation time:
+
+```text
+Order.created_at
+```
+
+`created_at_from` means:
+
+```text
+created_at >= created_at_from
+```
+
+`created_at_to` means:
+
+```text
+created_at <= created_at_to
+```
+
+`event_id` means:
+
+```text
+reservation.ticket_type.event_id = event_id
+```
+
+### Report Filter Parsing
+
+Report filter parsing happens in:
+
+```text
+_parse_order_report_filters
+```
+
+Datetime filters must be valid ISO 8601 datetimes.
+
+If a datetime is naive, the view makes it timezone-aware.
+
+Invalid datetime filters return:
+
+```http
+400 Bad Request
+```
+
+Invalid event IDs return:
+
+```http
+400 Bad Request
+```
+
+### Organizer Report APIs
+
+Order report views live in:
+
+```text
+apps/orders/views.py
+```
+
+Currently wired routes:
+
+```text
+GET /api/orders/organizer/summary/
+GET /api/orders/organizer/details/
+GET /api/orders/organizer/details.csv
+GET /api/orders/organizer/details.pdf
+```
+
+All organizer report views require:
+
+```text
+IsOrganizer
+```
+
+### OrganizerOrderSummaryView
+
+Route:
+
+```text
+GET /api/orders/organizer/summary/
+```
+
+Purpose:
+
+```text
+Return aggregate sales metrics for the authenticated organizer.
+```
+
+Optional query parameters:
+
+```text
+created_at_from
+created_at_to
+event_id
+```
+
+### OrganizerOrderDetailsView
+
+Route:
+
+```text
+GET /api/orders/organizer/details/
+```
+
+Purpose:
+
+```text
+Return detailed order rows for the authenticated organizer.
+```
+
+Optional query parameters:
+
+```text
+created_at_from
+created_at_to
+event_id
+```
+
+Response shape:
+
+```json
+{
+  "results": []
+}
+```
+
+### OrganizerOrderDetailsCsvView
+
+Route:
+
+```text
+GET /api/orders/organizer/details.csv
+```
+
+Purpose:
+
+```text
+Download organizer order details as CSV.
+```
+
+Content type:
+
+```text
+text/csv
+```
+
+Filename:
+
+```text
+organizer-order-details.csv
+```
+
+CSV columns:
+
+```text
+order_id
+order_status
+created_at
+event_id
+event_title
+ticket_type_id
+ticket_type_name
+customer_id
+customer_username
+quantity
+ticket_count
+gross_amount_cents
+platform_fee_cents
+organizer_net_cents
+payment_attempt_id
+payment_status
+merchant_reference
+```
+
+### OrganizerOrderDetailsPdfView
+
+Route:
+
+```text
+GET /api/orders/organizer/details.pdf
+```
+
+Purpose:
+
+```text
+Download organizer order details as PDF.
+```
+
+Content type:
+
+```text
+application/pdf
+```
+
+Filename:
+
+```text
+organizer-order-details.pdf
+```
+
+PDF generation uses ReportLab in:
+
+```text
+apps/orders/reports.py
+```
+
+The PDF uses a landscape letter page and table layout.
+
+### Order And Reconciliation Tests
+
+The order and reconciliation tests cover:
+
+- order gross amount must be positive;
+- platform fee cannot be negative;
+- organizer net amount cannot be negative;
+- order amounts must balance;
+- ticket code must be unique;
+- ticket code generation;
+- fixed platform fee calculation;
+- platform fee capping at gross amount;
+- successful payment order creation creates order, tickets, and reconciliation;
+- organizer summary is scoped to the authenticated organizer;
+- organizer summary supports created-at filters;
+- organizer summary supports event ID filters;
+- organizer details are scoped to the authenticated organizer;
+- organizer can view sales summary through the API;
+- organizer summary API accepts created-at filters;
+- organizer summary API accepts event ID filters;
+- organizer can view order details through the API;
+- organizer can export order details as CSV;
+- organizer can export order details as PDF;
+- PDF report builder returns PDF bytes;
+- reconciliation provider amount cannot be negative.
+
+## Audit Logging
+
+The audit app records important operational activity in the system.
+
+It supports two kinds of audit entries:
+
+1. Generic API write-request logs from middleware.
+2. Explicit domain-event logs from service-layer workflows.
+
+Audit logging is important because reservations, payments, orders, webhooks, and notifications need traceability.
+
+### Files
+
+```text
+apps/audit/models.py
+apps/audit/services.py
+apps/audit/middleware.py
+apps/audit/views.py
+apps/audit/tests.py
+```
+
+### AuditLog Model
+
+The `AuditLog` model stores one audit event.
+
+Main fields:
+
+| Field | Purpose |
+| --- | --- |
+| `actor` | User who caused the action, nullable for system/provider actions |
+| `action` | Event name |
+| `target_type` | Target model label |
+| `target_id` | Target object ID |
+| `metadata` | JSON details about the event |
+| `request_method` | HTTP method when request context exists |
+| `request_path` | HTTP path when request context exists |
+| `ip_address` | Client IP address when request context exists |
+| `user_agent` | User agent when request context exists |
+| `created_at` | Audit timestamp |
+
+The actor uses:
+
+```text
+on_delete=SET_NULL
+```
+
+This keeps audit logs even if a user is deleted.
+
+### AuditLog Indexes
+
+The audit model has indexes for common lookup patterns:
+
+```text
+actor, created_at
+action, created_at
+target_type, target_id
+```
+
+These support:
+
+- finding actions by user;
+- finding actions by action name;
+- finding history for a target object.
+
+### record_audit_log
+
+Audit creation is centralized in:
+
+```text
+record_audit_log
+```
+
+The function accepts:
+
+```text
+actor
+action
+target
+target_type
+target_id
+metadata
+request
+```
+
+If a `target` object is passed, the service automatically derives:
+
+```text
+target_type = <app_label>.<ModelName>
+target_id = <object pk>
+```
+
+Example:
+
+```text
+payments.PaymentAttempt
+orders.Order
+reservations.Reservation
+```
+
+If a request is passed, the service records:
+
+```text
+request method
+request path
+IP address
+user agent
+```
+
+IP address is read from:
+
+```text
+HTTP_X_FORWARDED_FOR
+```
+
+when present, otherwise:
+
+```text
+REMOTE_ADDR
+```
+
+### AuditLogMiddleware
+
+The middleware is:
+
+```text
+apps.audit.middleware.AuditLogMiddleware
+```
+
+It is installed in `MIDDLEWARE` after Django authentication middleware.
+
+That placement matters because the middleware needs access to:
+
+```text
+request.user
+```
+
+The middleware logs API write requests:
+
+```text
+POST
+PUT
+PATCH
+DELETE
+```
+
+It only logs paths starting with:
+
+```text
+/api/
+```
+
+The generic action name is:
+
+```text
+api.<lowercase method>
+```
+
+Examples:
+
+```text
+api.post
+api.put
+api.patch
+api.delete
+```
+
+The middleware metadata includes:
+
+```text
+status_code
+```
+
+### Skipped Middleware Paths
+
+The Paymob webhook route is skipped by generic middleware logging:
+
+```text
+/api/payments/paymob/webhook/
+```
+
+This route has dedicated webhook audit events:
+
+```text
+paymob.webhook.success
+paymob.webhook.failed
+paymob.webhook.ignored
+```
+
+Skipping generic middleware logging avoids noisy duplicate audit entries for provider callbacks.
+
+### Domain Audit Actions
+
+Service-layer workflows create explicit audit logs for business events.
+
+Implemented domain actions include:
+
+```text
+reservation.created
+reservation.cancelled
+reservation.expired
+payment.attempt.started
+paymob.webhook.success
+paymob.webhook.failed
+paymob.webhook.ignored
+order.created
+notification.order_confirmation.sent
+notification.order_confirmation.skipped
+notification.payment_failed.sent
+notification.payment_failed.skipped
+notification.reservation_expired.sent
+notification.reservation_expired.skipped
+```
+
+These actions are more meaningful than generic HTTP logs because they describe the business event that happened.
+
+### Audit Log API
+
+Audit logs are exposed through:
+
+```text
+GET /api/audit/logs/
+```
+
+View:
+
+```text
+AuditLogListView
+```
+
+Permission:
+
+```text
+IsSupport
+```
+
+Only support users can list audit logs.
+
+The API returns the latest 100 audit logs ordered by:
+
+```text
+created_at descending
+id descending
+```
+
+Response shape:
+
+```json
+{
+  "results": [
+    {
+      "id": 1,
+      "actor_id": 1,
+      "actor_username": "support",
+      "action": "api.post",
+      "target_type": "",
+      "target_id": "",
+      "metadata": {
+        "status_code": 201
+      },
+      "request_method": "POST",
+      "request_path": "/api/payments/start/",
+      "ip_address": "127.0.0.1",
+      "created_at": "2026-08-16T12:00:00Z"
+    }
+  ]
+}
+```
+
+### Audit Logging Tests
+
+The audit test suite covers:
+
+- audit log creation;
+- recording target metadata automatically from model objects;
+- recording request method, path, IP address, and user agent;
+- middleware logs authenticated API write requests;
+- middleware does not log API read requests;
+- support users can list audit logs;
+- customers cannot list audit logs.
+
+## Email Notifications
+
+The notifications app centralizes customer email notifications.
+
+It uses Django's built-in email framework and records audit logs for sent or skipped notifications.
+
+### Files
+
+```text
+apps/notifications/services.py
+apps/notifications/tests.py
+```
+
+The notifications app currently has no database models and no public HTTP views.
+
+### Email Settings
+
+Email configuration is loaded from environment variables in `config/settings/base.py`.
+
+Supported settings:
+
+```text
+EMAIL_BACKEND
+EMAIL_HOST
+EMAIL_PORT
+EMAIL_HOST_USER
+EMAIL_HOST_PASSWORD
+EMAIL_USE_TLS
+DEFAULT_FROM_EMAIL
+```
+
+Default local email backend:
+
+```text
+django.core.mail.backends.console.EmailBackend
+```
+
+This backend prints outgoing emails to the terminal.
+
+Default sender:
+
+```text
+Event Management <no-reply@example.com>
+```
+
+### send_notification_email
+
+Function:
+
+```text
+send_notification_email
+```
+
+Purpose:
+
+```text
+Send a plain text email using Django's send_mail helper.
+```
+
+Inputs:
+
+```text
+subject
+message
+recipient_list
+```
+
+The function uses:
+
+```text
+settings.DEFAULT_FROM_EMAIL
+```
+
+as the sender.
+
+It calls Django's `send_mail` with:
+
+```text
+fail_silently=False
+```
+
+This means direct email failures raise exceptions.
+
+Higher-level workflows catch those exceptions where needed so core payment/order/reservation state is not broken by email delivery issues.
+
+### Order Confirmation Email
+
+Function:
+
+```text
+send_order_confirmed_email
+```
+
+Triggered by:
+
+```text
+apps.orders.services._create_order_for_successful_payment
+```
+
+Sent when:
+
+```text
+a successful payment creates an order
+```
+
+Recipient:
+
+```text
+reservation.customer.email
+```
+
+Subject shape:
+
+```text
+Order confirmed: <event title>
+```
+
+Message includes:
+
+- order ID;
+- event title;
+- ticket quantity;
+- total paid amount in cents.
+
+Audit actions:
+
+```text
+notification.order_confirmation.sent
+notification.order_confirmation.skipped
+```
+
+### Payment Failed Email
+
+Function:
+
+```text
+send_payment_failed_email
+```
+
+Triggered by:
+
+```text
+apps.payments.services.mark_payment_attempt_failed
+```
+
+Sent when:
+
+```text
+a pending payment attempt becomes FAILED
+```
+
+Recipient:
+
+```text
+payment_attempt.reservation.customer.email
+```
+
+Subject shape:
+
+```text
+Payment failed: <event title>
+```
+
+Message includes:
+
+- event title;
+- reservation ID;
+- instruction to try again while the reservation is still active.
+
+Audit actions:
+
+```text
+notification.payment_failed.sent
+notification.payment_failed.skipped
+```
+
+### Reservation Expired Email
+
+Function:
+
+```text
+send_reservation_expired_email
+```
+
+Triggered by:
+
+```text
+apps.reservations.services.expire_reservations_for_ticket_type
+```
+
+Sent when:
+
+```text
+an active reservation expires and held inventory is released
+```
+
+Recipient:
+
+```text
+reservation.customer.email
+```
+
+Subject shape:
+
+```text
+Reservation expired: <event title>
+```
+
+Message includes:
+
+- reservation ID;
+- event title;
+- note that held tickets were released.
+
+Audit actions:
+
+```text
+notification.reservation_expired.sent
+notification.reservation_expired.skipped
+```
+
+### Missing Email Behavior
+
+If the customer has no email address, notification services do not attempt to send email.
+
+Instead they:
+
+1. Record a skipped notification audit log.
+2. Return `0`.
+
+Skipped metadata includes:
+
+```json
+{
+  "reason": "missing_customer_email"
+}
+```
+
+This makes missing-email cases visible in audit logs without breaking the business workflow.
+
+### Email Failure Handling
+
+Notification functions can raise exceptions because `send_mail` uses:
+
+```text
+fail_silently=False
+```
+
+The workflows that call notifications catch exceptions:
+
+```text
+order confirmation after order creation
+payment failed after marking payment failed
+reservation expired after expiration transaction
+```
+
+This means:
+
+- payment state is not rolled back because email failed;
+- order creation is not rolled back because email failed;
+- reservation expiration is not rolled back because email failed.
+
+### Notification Tests
+
+The notification test suite covers:
+
+- generic email sending through `send_notification_email`;
+- order confirmation email sending;
+- payment failed email sending;
+- reservation expired email sending.
+
