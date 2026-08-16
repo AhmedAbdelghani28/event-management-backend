@@ -688,59 +688,6 @@ def _lock_payment_success_rows(
         reservation,
         locked_payment_attempt,
     )
-def finalize_successful_payment(
-    *,
-    payment_attempt,
-    paymob_transaction_id,
-    provider_reference="",
-):
-    with transaction.atomic():
-        (
-            ticket_type,
-            reservation,
-            locked_payment_attempt,
-        ) = _lock_payment_success_rows(
-            payment_attempt=payment_attempt,
-        )
-
-        if (
-            locked_payment_attempt.status
-            == PaymentAttempt.Status.SUCCESSFUL
-        ):
-            if (
-                locked_payment_attempt.paymob_transaction_id
-                != paymob_transaction_id
-            ):
-                raise ValidationError(
-                    "Payment attempt was already completed "
-                    "with a different Paymob transaction."
-                )
-
-            return locked_payment_attempt.order
-
-        _validate_payment_attempt_can_succeed(
-            locked_payment_attempt
-        )
-
-        _confirm_reservation_inventory(
-            reservation=reservation,
-            ticket_type=ticket_type,
-        )
-
-        _mark_payment_attempt_successful(
-            payment_attempt=locked_payment_attempt,
-            paymob_transaction_id=paymob_transaction_id,
-            provider_reference=provider_reference,
-        )
-
-        order = _create_order_for_successful_payment(
-            reservation=reservation,
-            payment_attempt=locked_payment_attempt,
-        )
-
-        return order
-
-
 def simulate_successful_paymob_payment(*, payment_attempt):
     if not settings.PAYMOB_SIMULATION_MODE:
         raise ValidationError(
