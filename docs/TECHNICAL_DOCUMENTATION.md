@@ -939,3 +939,1005 @@ The reservations test suite covers:
 - expiration service expires due reservations and releases inventory;
 - expiration task expires due reservations through Celery task logic.
 
+## Payments And Paymob Provider Integration
+
+The payments app owns local payment attempts, Paymob intention creation, simulation mode, checkout URL generation, webhook validation, and payment API views.
+
+This section documents the payment model and provider foundation. The next payment section documents the service workflows in detail.
+
+### Files
+
+```text
+apps/payments/models.py
+apps/payments/providers/paymob.py
+apps/payments/services.py
+apps/payments/views.py
+apps/payments/tests.py
+```
+
+### PaymentAttempt Model
+
+The `PaymentAttempt` model represents one attempt to pay for a reservation.
+
+Main fields:
+
+| Field | Purpose |
+| --- | --- |
+| `reservation` | Reservation being paid for |
+| `idempotency_key` | Client-provided key used to safely retry start-payment requests |
+| `merchant_reference` | Internal reference sent to Paymob and used to match webhooks |
+| `amount_cents` | Payment amount stored as integer cents |
+| `status` | Payment lifecycle status |
+| `paymob_intention_id` | Paymob payment intention ID, or simulated intention ID |
+| `paymob_client_secret` | Client secret returned by Paymob or simulation |
+| `paymob_transaction_id` | Paymob transaction ID from callback |
+| `provider_reference` | Additional provider-side reference, usually Paymob order/reference data |
+| `compensation_status` | Manual compensation/refund tracking state |
+| `compensated_at` | Timestamp for completed compensation |
+| `compensation_reference` | External/manual compensation reference |
+| `created_at` | Creation timestamp |
+| `updated_at` | Last update timestamp |
+
+Payment statuses:
+
+```text
+PENDING
+SUCCESSFUL
+FAILED
+```
+
+Default payment status:
+
+```text
+PENDING
+```
+
+Compensation statuses:
+
+```text
+NONE
+REQUIRED
+COMPLETED
+```
+
+Default compensation status:
+
+```text
+NONE
+```
+
+### PaymentAttempt Constraints
+
+The model has these important constraints:
+
+```text
+amount_cents > 0
+idempotency_key is unique
+merchant_reference is unique
+paymob_transaction_id is unique when present
+one PENDING payment attempt per reservation
+```
+
+The one-pending-attempt rule is implemented with a conditional unique constraint:
+
+```text
+reservation must be unique where status = PENDING
+```
+
+This allows a reservation to have an old failed attempt and then start a new pending attempt, while still preventing two active payment attempts for the same reservation.
+
+### Why PaymentAttempt Exists Locally
+
+The backend creates a local payment attempt before creating a Paymob intention.
+
+This gives the system:
+
+- an internal payment lifecycle;
+- a stable merchant reference;
+- idempotent retries;
+- a way to match Paymob callbacks to local data;
+- a place to store Paymob intention/client secret data;
+- a place to store Paymob transaction IDs;
+- a place to track compensation if a late successful payment arrives.
+
+### Paymob Provider Module
+
+Paymob-specific HTTP and HMAC behavior lives in:
+
+```text
+apps/payments/providers/paymob.py
+```
+
+This module intentionally separates provider details from business workflow rules.
+
+Provider classes and functions:
+
+```text
+PaymobClient
+SimulatedPaymobClient
+PaymobPaymentIntention
+build_unified_checkout_url
+compute_transaction_hmac
+verify_transaction_hmac
+```
+
+### PaymobPaymentIntention Dataclass
+
+The provider returns a normalized dataclass:
+
+```python
+@dataclass(frozen=True)
+class PaymobPaymentIntention:
+    intention_id: str
+    client_secret: str
+    raw_response: dict[str, Any]
+```
+
+This lets the service layer work with one return type whether the intention comes from real Paymob or from simulation mode.
+
+### PaymobClient
+
+`PaymobClient` is the real HTTP client.
+
+It reads configuration from Django settings:
+
+```text
+PAYMOB_SECRET_KEY
+PAYMOB_INTEGRATION_ID
+PAYMOB_BASE_URL
+```
+
+It validates required settings on initialization:
+
+- `PAYMOB_SECRET_KEY` is required;
+- `PAYMOB_INTEGRATION_ID` is required.
+
+The real client creates a payment intention by sending:
+
+```http
+POST /v1/intention/
+Authorization: Token <PAYMOB_SECRET_KEY>
+Content-Type: application/json
+```
+
+Main payload fields:
+
+```text
+amount
+currency
+payment_methods
+items
+billing_data
+customer
+special_reference
+extras
+```
+
+The service layer sets `special_reference` to the local `merchant_reference`.
+
+That is important because the webhook later uses this reference to find the local `PaymentAttempt`.
+
+### Paymob Client Error Handling
+
+The provider raises `PaymobClientError` when:
+
+- Paymob returns a non-success HTTP response;
+- the Paymob response body is not valid JSON;
+- the Paymob response does not include `client_secret`;
+- the checkout URL cannot be built because required values are missing.
+
+The API view converts provider failures into:
+
+```http
+502 Bad Gateway
+```
+
+This tells the client that the backend is reachable, but the external payment provider could not start checkout.
+
+### SimulatedPaymobClient
+
+`SimulatedPaymobClient` has the same `create_payment_intention` method shape as the real client, but it does not make network calls.
+
+It returns deterministic simulated data:
+
+```text
+intention_id = simulated-<merchant_reference>
+client_secret = simulated_client_secret_<merchant_reference>
+```
+
+Simulation mode is controlled by:
+
+```env
+PAYMOB_SIMULATION_MODE=True
+```
+
+Simulation mode is useful when:
+
+- Paymob sandbox onboarding is incomplete;
+- the real Paymob integration ID is not active for Intention API;
+- local development needs to exercise order finalization without external payment calls;
+- demos need a reliable payment success path.
+
+Simulation mode still uses the real backend workflow after checkout creation:
+
+```text
+PaymentAttempt -> simulated intention -> simulate success API -> real finalization
+```
+
+### Unified Checkout URL
+
+Checkout URL creation is handled by:
+
+```text
+build_unified_checkout_url
+```
+
+In real Paymob mode, the URL shape is:
+
+```text
+<PAYMOB_BASE_URL>/unifiedcheckout/?publicKey=<PAYMOB_PUBLIC_KEY>&clientSecret=<client_secret>
+```
+
+In simulation mode, the URL shape is:
+
+```text
+http://localhost:8000/payments/simulated-checkout/?clientSecret=<client_secret>&simulated=true
+```
+
+The simulated URL is informational. The backend simulation success is performed through:
+
+```text
+POST /api/payments/simulate-success/
+```
+
+### Paymob HMAC Verification
+
+Paymob webhook verification is handled by:
+
+```text
+compute_transaction_hmac
+verify_transaction_hmac
+```
+
+The HMAC secret comes from:
+
+```text
+PAYMOB_HMAC_SECRET
+```
+
+The provider computes a SHA-512 HMAC over Paymob's documented transaction fields.
+
+The field list includes:
+
+```text
+amount_cents
+created_at
+currency
+error_occured
+has_parent_transaction
+id
+integration_id
+is_3d_secure
+is_auth
+is_capture
+is_refunded
+is_standalone_payment
+is_voided
+order.id
+owner
+pending
+source_data.pan
+source_data.sub_type
+source_data.type
+success
+```
+
+Important detail:
+
+```text
+error_occured
+```
+
+is intentionally spelled with one `r` in `occured`, matching Paymob's callback field.
+
+Boolean values are formatted as lowercase strings before hashing:
+
+```text
+true
+false
+```
+
+Missing values are treated as empty strings.
+
+The comparison uses constant-time comparison:
+
+```python
+hmac.compare_digest(...)
+```
+
+### Payment API Views
+
+Payment views live in:
+
+```text
+apps/payments/views.py
+```
+
+Currently wired payment routes:
+
+```text
+POST /api/payments/start/
+POST /api/payments/simulate-success/
+GET  /api/payments/status/<payment_attempt_id>/
+POST /api/payments/paymob/webhook/
+```
+
+View classes:
+
+```text
+StartPaymentView
+SimulateSuccessfulPaymentView
+PaymentStatusView
+PaymobWebhookView
+```
+
+### StartPaymentView
+
+Route:
+
+```text
+POST /api/payments/start/
+```
+
+Permission:
+
+```text
+IsCustomer
+```
+
+Input:
+
+```json
+{
+  "reservation_id": 1
+}
+```
+
+Required header:
+
+```http
+Idempotency-Key: unique-payment-key
+```
+
+Behavior:
+
+1. Loads the reservation.
+2. Starts or reuses a local payment attempt.
+3. Creates a Paymob or simulated payment intention.
+4. Returns checkout information.
+
+### SimulateSuccessfulPaymentView
+
+Route:
+
+```text
+POST /api/payments/simulate-success/
+```
+
+Permission:
+
+```text
+IsCustomer
+```
+
+Input:
+
+```json
+{
+  "payment_attempt_id": 1
+}
+```
+
+Behavior:
+
+1. Ensures the payment attempt exists.
+2. Ensures the customer owns the reservation.
+3. Calls the simulation success service.
+4. Returns payment status, compensation status, and optional order ID.
+
+### PaymentStatusView
+
+Route:
+
+```text
+GET /api/payments/status/<payment_attempt_id>/
+```
+
+Permission:
+
+```text
+IsCustomer
+```
+
+Behavior:
+
+1. Ensures the payment attempt exists.
+2. Ensures the customer owns the reservation.
+3. Returns payment status and order/ticket data when an order exists.
+
+This endpoint is useful after simulation or real checkout to inspect the final payment result.
+
+### PaymobWebhookView
+
+Route:
+
+```text
+POST /api/payments/paymob/webhook/
+```
+
+Permission:
+
+```text
+AllowAny
+```
+
+The webhook is public because Paymob must be able to call it.
+
+Security is handled by HMAC verification:
+
+```text
+verify_transaction_hmac
+```
+
+If HMAC is invalid:
+
+```http
+400 Bad Request
+```
+
+If HMAC is valid, the view delegates to:
+
+```text
+process_paymob_transaction_webhook
+```
+
+Successful webhook processing returns:
+
+```http
+202 Accepted
+```
+
+## Payment Service Workflows
+
+Payment workflow logic lives in:
+
+```text
+apps/payments/services.py
+```
+
+The payment service coordinates:
+
+- reservation validation;
+- payment attempt creation;
+- Paymob intention data building;
+- provider client selection;
+- failed payment handling;
+- successful payment finalization;
+- late-success compensation handling;
+- simulated successful payments;
+- Paymob webhook transaction processing;
+- audit and email side effects.
+
+### Transaction Boundary Rule
+
+The most important payment architecture rule is:
+
+```text
+Do not call Paymob while a database transaction is open.
+```
+
+The start-payment API follows that rule:
+
+```text
+StartPaymentView
+  -> start_payment_attempt
+       creates local PaymentAttempt inside transaction
+       transaction closes
+  -> create_paymob_payment_intention
+       calls Paymob or simulation provider outside transaction
+```
+
+This prevents database locks from being held while waiting for an external HTTP request.
+
+### start_payment_attempt
+
+Function:
+
+```text
+start_payment_attempt
+```
+
+Purpose:
+
+```text
+Create or reuse a local pending PaymentAttempt for a reservation.
+```
+
+Validation before creation:
+
+- user must be a customer;
+- customer must own the reservation;
+- idempotency key is required;
+- payment amount is calculated from reservation quantity and ticket price;
+- an existing idempotent request with the same reservation and amount returns the existing attempt;
+- reusing the same idempotency key for a different reservation or amount is rejected.
+
+Payment amount formula:
+
+```text
+amount_cents = reservation.quantity * reservation.ticket_type.price_cents
+```
+
+Inside the database transaction:
+
+1. Lock the ticket type row.
+2. Lock the reservation row.
+3. Confirm reservation is `ACTIVE`.
+4. Confirm reservation is not expired.
+5. Confirm there is no existing pending payment attempt for the reservation.
+6. Create a new `PaymentAttempt`.
+
+Created payment attempt fields:
+
+```text
+reservation
+idempotency_key
+merchant_reference
+amount_cents
+status = PENDING
+```
+
+Merchant references use this shape:
+
+```text
+pay_<uuid>
+```
+
+After the transaction closes, the service records:
+
+```text
+payment.attempt.started
+```
+
+### Idempotency Behavior
+
+The payment start flow supports safe retries.
+
+If the same idempotency key is used with the same reservation and same amount:
+
+```text
+return existing PaymentAttempt
+```
+
+If the same idempotency key is used with a different reservation or different amount:
+
+```text
+raise ValidationError
+```
+
+This protects the API from duplicate client retries while preventing accidental key reuse across different payment requests.
+
+### build_paymob_payment_intention_data
+
+Function:
+
+```text
+build_paymob_payment_intention_data
+```
+
+Purpose:
+
+```text
+Convert a local PaymentAttempt into the payload needed by PaymobClient.
+```
+
+Output fields:
+
+```text
+amount_cents
+currency
+merchant_reference
+billing_data
+customer
+items
+extras
+```
+
+The customer email is required for Paymob checkout.
+
+If `first_name` is missing, the service uses the username.
+
+If `last_name` is missing, the service uses:
+
+```text
+Customer
+```
+
+The Paymob item name is built from:
+
+```text
+<event title> - <ticket type name>
+```
+
+The `extras` object includes local references:
+
+```text
+payment_attempt_id
+reservation_id
+ticket_type_id
+event_id
+```
+
+These references help with debugging and provider-side traceability.
+
+### create_paymob_payment_intention
+
+Function:
+
+```text
+create_paymob_payment_intention
+```
+
+Purpose:
+
+```text
+Create or reuse Paymob checkout information for a pending PaymentAttempt.
+```
+
+Rules:
+
+- only pending payment attempts can create intentions;
+- if a client secret already exists, return it instead of creating another intention;
+- if an intention ID exists without a client secret, reject the request;
+- use injected client when provided by tests;
+- use simulated client when `PAYMOB_SIMULATION_MODE=True`;
+- otherwise use the real `PaymobClient`.
+
+After the provider returns an intention, the service stores:
+
+```text
+paymob_intention_id
+paymob_client_secret
+```
+
+This makes payment checkout creation idempotent after the first successful provider response.
+
+### mark_payment_attempt_failed
+
+Function:
+
+```text
+mark_payment_attempt_failed
+```
+
+Purpose:
+
+```text
+Mark a pending payment attempt as failed.
+```
+
+Rules:
+
+- if the attempt is already `FAILED`, return it unchanged;
+- only `PENDING` attempts can be marked failed;
+- successful attempts cannot be marked failed.
+
+Inside the transaction:
+
+1. Lock the payment attempt row.
+2. Validate current status.
+3. Set status to `FAILED`.
+
+After the transaction closes:
+
+```text
+send_payment_failed_email
+```
+
+Email failures are swallowed so notification problems do not break payment state transitions.
+
+### Normal Successful Payment Finalization
+
+Function:
+
+```text
+finalize_successful_payment
+```
+
+Purpose:
+
+```text
+Turn a successful provider transaction into confirmed reservation inventory,
+an order, tickets, and reconciliation.
+```
+
+Inside the transaction, the service locks:
+
+```text
+TicketType
+Reservation
+PaymentAttempt
+```
+
+For a normal successful payment, the service:
+
+1. Confirms the payment attempt is pending.
+2. Confirms reservation is active and unexpired.
+3. Confirms held inventory is enough.
+4. Moves inventory from held to sold.
+5. Marks reservation as `CONFIRMED`.
+6. Marks payment attempt as `SUCCESSFUL`.
+7. Stores Paymob transaction ID.
+8. Stores provider reference.
+9. Creates order, tickets, and reconciliation row.
+
+Inventory transition:
+
+```text
+held_quantity -= reservation.quantity
+sold_quantity += reservation.quantity
+```
+
+Reservation transition:
+
+```text
+ACTIVE -> CONFIRMED
+```
+
+Payment transition:
+
+```text
+PENDING -> SUCCESSFUL
+```
+
+Compensation status remains:
+
+```text
+NONE
+```
+
+### Successful Callback Idempotency
+
+If the same successful Paymob transaction is received again:
+
+```text
+return existing order
+```
+
+If the payment attempt is already successful with a different Paymob transaction ID:
+
+```text
+raise ValidationError
+```
+
+This prevents duplicate callbacks from creating duplicate orders or tickets.
+
+### Late Successful Payment Compensation
+
+Late successful payment means Paymob says the payment succeeded, but the reservation is no longer valid for normal confirmation.
+
+Compensation is required when the reservation is:
+
+```text
+CANCELLED
+EXPIRED
+ACTIVE but already past expires_at
+```
+
+In this case, the service:
+
+1. Locks ticket type, reservation, and payment attempt.
+2. If the reservation is active but expired, expires it and releases held inventory.
+3. Marks payment attempt as `SUCCESSFUL`.
+4. Sets compensation status to `REQUIRED`.
+5. Does not create an order.
+6. Does not create tickets.
+7. Does not increase sold inventory.
+
+Result:
+
+```text
+PaymentAttempt SUCCESSFUL
+CompensationStatus REQUIRED
+Order: none
+Tickets: none
+```
+
+This protects inventory correctness while preserving the financial fact that Paymob reported a successful payment.
+
+### simulate_successful_paymob_payment
+
+Function:
+
+```text
+simulate_successful_paymob_payment
+```
+
+Purpose:
+
+```text
+Run successful payment finalization without a real Paymob callback.
+```
+
+Rules:
+
+- `PAYMOB_SIMULATION_MODE` must be enabled;
+- the payment attempt must already have a simulated client secret;
+- the function uses the real `finalize_successful_payment` workflow.
+
+Simulated transaction ID shape:
+
+```text
+simulated-txn-<merchant_reference>
+```
+
+Provider reference:
+
+```text
+simulated-paymob-success
+```
+
+Because simulation uses real finalization, it still creates real:
+
+- order;
+- tickets;
+- reconciliation row;
+- audit logs;
+- email notifications.
+
+### process_paymob_transaction_webhook
+
+Function:
+
+```text
+process_paymob_transaction_webhook
+```
+
+Purpose:
+
+```text
+Process a verified Paymob transaction callback.
+```
+
+The view verifies HMAC before this service is called.
+
+The service supports Paymob payloads where the transaction is:
+
+```text
+payload["obj"]
+```
+
+or the payload itself.
+
+It finds the local payment attempt through the merchant reference.
+
+Supported merchant reference locations:
+
+```text
+order.merchant_order_id
+order.special_reference
+transaction.merchant_order_id
+transaction.special_reference
+```
+
+Before processing status, the service validates:
+
+- callback amount equals local payment amount;
+- callback integration ID equals `PAYMOB_INTEGRATION_ID`.
+
+### Webhook Success Criteria
+
+A transaction is treated as successful when:
+
+```text
+success is True
+pending is False
+is_refunded is not True
+is_voided is not True
+```
+
+Successful transaction behavior:
+
+```text
+finalize_successful_payment
+record paymob.webhook.success audit log
+return processed=True
+```
+
+### Webhook Failure Criteria
+
+A transaction is treated as failed when:
+
+```text
+success is False
+pending is False
+```
+
+Failed transaction behavior:
+
+```text
+mark_payment_attempt_failed
+record paymob.webhook.failed audit log
+return processed=True
+```
+
+### Ignored Webhook Criteria
+
+Callbacks that are neither final success nor final failure are ignored.
+
+Example:
+
+```text
+pending transaction callback
+```
+
+Ignored transaction behavior:
+
+```text
+record paymob.webhook.ignored audit log
+return processed=False
+```
+
+### Payment Service Tests
+
+The payments test suite covers:
+
+- payment amount must be positive;
+- one pending payment attempt per reservation;
+- failed attempts do not block retry;
+- idempotency key uniqueness;
+- merchant reference uniqueness;
+- Paymob transaction ID uniqueness;
+- only customers can start payments;
+- customers cannot pay for another customer's reservation;
+- cancelled reservations cannot start payment;
+- expired reservations cannot start payment;
+- payment amount is calculated from reservation quantity and ticket price;
+- idempotency key is required;
+- same idempotency key and same request returns existing attempt;
+- same idempotency key with different amount is rejected;
+- same idempotency key with different reservation is rejected;
+- second pending attempt is rejected;
+- retry after failed attempt is allowed;
+- pending payment can be marked failed;
+- failed marking is idempotent;
+- pending payment can succeed;
+- failed or already successful payment cannot succeed incorrectly;
+- held inventory moves to sold inventory on success;
+- insufficient held inventory is rejected;
+- successful payment updates provider fields;
+- successful payment creates order, tickets, and reconciliation;
+- simulated payment confirms purchase;
+- simulation requires simulation mode;
+- duplicate successful callbacks are idempotent;
+- different transaction ID after success is rejected;
+- late successful payment can require compensation;
+- cancelled and expired reservations require compensation;
+- active but expired reservations require compensation;
+- late success can expire an active expired reservation and release hold;
+- compensation flow does not create orders;
+- Paymob intention data is built correctly;
+- Paymob intention creation updates payment attempt fields;
+- simulation mode uses `SimulatedPaymobClient`;
+- existing client secret is reused;
+- start payment API creates checkout data;
+- simulate success API finalizes payment;
+- payment status API returns order and ticket data;
+- Paymob HMAC uses documented field order;
+- Paymob webhook success finalizes payment;
+- Paymob webhook pending callback is ignored;
+- Paymob webhook failure marks payment failed;
+- Paymob webhook rejects amount mismatch;
+- Paymob webhook rejects wrong integration;
+- Paymob webhook rejects invalid HMAC.
+
